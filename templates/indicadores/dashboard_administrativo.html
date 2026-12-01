@@ -1,0 +1,15 @@
+{% comment %}
+Accesos rápidos del Funcionario (grupo Administrativo). Van sobre las pestañas de Mi Gestión
+(actividades/components/mantenedores.html): el Funcionario no tiene pestaña Resumen. Su avance, pendientes,
+evidencias y el puntaje colectivo de su delegación van en el tablero de arriba.
+{% endcomment %}
+{% if request.user.puede_agregar_actividad %}
+{% url 'actividades:actividad_crear' as url_crear %}
+{% include 'indicadores/components/acceso.html' with url=url_crear icono='bi-plus-circle' titulo='Agregar actividad' texto='Registrar lo que hizo hoy o un compromiso.' %}
+{% endif %}
+{% if request.user.puede_registrar %}
+{% url 'actividades:atencion_crear' as url_atencion %}
+{% include 'indicadores/components/acceso.html' with url=url_atencion icono='bi-person-vcard' titulo='Agregar atención' texto='Registrar una solicitud social.' %}
+{% endif %}
+{% url 'actividades:tubo_trabajo' as url_tubo %}
+{% include 'indicadores/components/acceso.html' with url=url_tubo icono='bi-kanban' titulo='Tubo de Trabajo' texto='Lo que depende de factores externos.' %}

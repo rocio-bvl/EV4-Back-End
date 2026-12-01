@@ -1,0 +1,220 @@
+/* Estilos propios del SGR: paleta municipal (antes estaban dentro de base.html) */
+
+/* Colores Municipales */
+.bg-muni-a1 { background-color: #f9dcdc !important; }
+.bg-muni-a2 { background-color: #f2b5b5 !important; }
+.bg-muni-a3 { background-color: #e08080 !important; }
+.bg-muni-a4 { background-color: #cc6666 !important; }
+.bg-muni-a5 { background-color: #b33d3d !important; }
+.bg-muni    { background-color: #AD0000 !important; }
+.bg-muni-b1 { background-color: #7a0000 !important; }
+.bg-muni-b2 { background-color: #660000 !important; }
+.bg-muni-b3 { background-color: #4d0000 !important; }
+.bg-muni-b4 { background-color: #330000 !important; }
+.bg-muni-b5 { background-color: #1a0000 !important; }
+
+/* Variaciones Complementarias */
+.bg-muni-v1 { background-color: #b33d00 !important; }
+.bg-muni-v2 { background-color: #cc6600 !important; }
+.bg-muni-v3 { background-color: #e08000 !important; }
+.bg-muni-v4 { background-color: #f2b500 !important; }
+
+/* Grises */
+.bg-gris-0   { background-color: #ffffff !important; }
+.bg-gris-10  { background-color: #e6e6e6 !important; }
+.bg-gris-20  { background-color: #cccccc !important; }
+.bg-gris-30  { background-color: #b3b3b3 !important; }
+.bg-gris-40  { background-color: #999999 !important; }
+.bg-gris-50  { background-color: #808080 !important; }
+.bg-gris-60  { background-color: #666666 !important; }
+.bg-gris-70  { background-color: #4d4d4d !important; }
+.bg-gris-80  { background-color: #333333 !important; }
+.bg-gris-90  { background-color: #1a1a1a !important; }
+.bg-gris-100 { background-color: #000000 !important; }
+
+/* Botones */
+.btn-muni { background-color: #AD0000; color: #ffffff !important; border: none; }
+.btn-muni:hover { background-color: #7a0000; color: #ffffff !important; }
+.btn-muni-v2 { background-color: #cc6600; color: #ffffff !important; border: none; }
+.btn-muni-v2:hover { background-color: #b33d00; color: #ffffff !important; }
+.btn-muni-v3 { background-color: #e08000; color: #ffffff !important; border: none; }
+.btn-muni-v3:hover { background-color: #cc6600; color: #ffffff !important; }
+.btn-importante { background-color: #AD0000; color: #ffffff !important; border: 2px solid #e08000; }
+
+/* Tipografía y Utilidades */
+/* Escala de texto: ningún texto de la interfaz baja de 0.75rem (12 px) para que se lea */
+.tx-1 { font-size: 0.75rem; }
+.tx-2 { font-size: 0.85rem; }
+.tx-8 { font-size: 1.2rem; }
+/* Etiquetas (badge) de Bootstrap: 0.75em quedaba en 10 px dentro de textos chicos */
+.badge { font-size: max(.75rem, .75em); }
+
+.ls-nav-tabs .nav-link.active {
+    color: #AD0000 !important;
+    border-bottom: 4px solid #AD0000 !important;
+    font-weight: bold;
+    background-color: #ffffff !important;
+}
+
+body { background-color: #f8f9fa; }
+
+/* Botón usado en verificacion.html (Rechazar) que no tenía estilo definido */
+.btn-muni-b5 { background-color: #1a0000; color: #ffffff !important; border: none; }
+.btn-muni-b5:hover { background-color: #4d0000; color: #ffffff !important; }
+
+/* Tabla SGR: limpia, sin bordes verticales, encabezado sutil */
+.tabla-sgr {
+    --bs-table-bg: #ffffff;
+    --bs-table-hover-bg: #fdf3f3;
+    /* rojo municipal muy suave al pasar el mouse */
+    --bs-table-border-color: #eceef1;
+    font-size: 0.92rem;
+    margin-bottom: 0;
+}
+
+.tabla-sgr thead th {
+    background: #f8f9fa;
+    color: #6c757d;
+    font-size: 0.78rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .03em;
+    border-bottom: 2px solid #AD0000;
+    /* el acento de color va solo aquí */
+    white-space: nowrap;
+    vertical-align: middle;
+}
+
+.tabla-sgr td {
+    padding-top: .7rem;
+    padding-bottom: .7rem;
+    vertical-align: middle;
+    line-height: 1.4;
+}
+
+/* El framework municipal (frameworkV1.css) reduce td y thead al 80% (70% en pantallas angostas) y eso se suma a
+   nuestro tamaño. En las tablas SGR se anula para que manden solo los tamaños definidos en esta hoja */
+.tabla-sgr thead,
+.tabla-sgr td { font-size: inherit; }
+
+/* Texto secundario y etiquetas dentro de las tablas: proporcionales a la celda, nunca bajo 0.75rem (12 px) */
+.tabla-sgr small,
+.tabla-sgr .small { font-size: max(.75rem, .88em); }
+.tabla-sgr .badge { font-size: .75rem; font-weight: 600; }
+
+.tabla-sgr tbody tr:last-child td {
+    border-bottom: 0;
+}
+
+/* Contenedor tipo tarjeta */
+.tarjeta-tabla {
+    background: #fff;
+    border: 1px solid #eceef1;
+    border-radius: .75rem;
+    /* auto (no hidden): mantiene las esquinas redondeadas y permite desplazar la tabla en pantallas angostas */
+    overflow-x: auto;
+}
+
+/* Bajo el encabezado de una .card la tarjeta ya tiene marco: se quita el borde para no duplicarlo */
+.card > .card-header ~ .tarjeta-tabla {
+    border: 0;
+    border-radius: 0 0 var(--bs-card-inner-border-radius) var(--bs-card-inner-border-radius);
+}
+
+/* Encabezados con color propio (Gestión Social): texto blanco para que se lea sobre el fondo */
+.tabla-sgr thead th[class*="bg-muni"] {
+    color: #ffffff;
+}
+
+/* Variante compacta para tablas con muchas columnas o en columnas angostas */
+.tabla-sgr.tabla-compacta {
+    font-size: 0.85rem;
+}
+
+.tabla-sgr.tabla-compacta thead th {
+    font-size: 0.75rem;
+}
+
+.tabla-sgr.tabla-compacta th,
+.tabla-sgr.tabla-compacta td {
+    padding: .55rem .5rem;
+}
+
+/* Mi Gestión con formato de perfil */
+.perfil-portada {
+    height: 110px;
+    background-image: linear-gradient(120deg, #7a0000 0%, #AD0000 55%, #cc6600 100%);
+}
+.perfil-cabecera { margin-top: -48px; }
+.perfil-datos { padding-top: 56px; } /* el texto empieza bajo la portada; solo la foto la monta */
+.perfil-avatar {
+    width: 112px;
+    height: 112px;
+    border-radius: 50%;
+    border: 4px solid #ffffff;
+    object-fit: cover;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .15);
+    flex-shrink: 0;
+}
+.perfil-iniciales {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #ffffff;
+    font-size: 2.2rem;
+    font-weight: 700;
+    text-transform: uppercase;
+}
+.perfil-fecha { min-width: 64px; }
+.perfil-pestanas { border-bottom: 0; }
+.perfil-pestanas .nav-link { color: #4d4d4d; font-weight: 600; }
+.perfil-pestanas .nav-link.active { color: #AD0000; border-top: 3px solid #AD0000; }
+.perfil .tab-content > .tab-pane > .tarjeta-tabla { border: 0; border-radius: 0; }
+.perfil-foto-previa { width: 140px; height: 140px; }
+@media (max-width: 575.98px) {
+    .perfil-avatar { width: 88px; height: 88px; }
+    .perfil-cabecera { margin-top: -36px; }
+}
+
+/* Estado destacado en el detalle de una actividad */
+.estado-detalle {
+    font-size: 1.35rem;
+    font-weight: 700;
+    letter-spacing: .02em;
+    padding-left: .75rem;
+    border-left: 5px solid currentColor;
+}
+.estado-detalle .text-muted { font-size: 1rem; font-weight: 600; }
+.estado-programada { color: #0d6efd; }
+.estado-en_tubo { color: #AD0000; }
+.estado-registrada { color: #6c757d; }
+.estado-rechazada { color: #dc3545; }
+.estado-validada { color: #198754; }
+
+/* Sugerencia al escribir (texto gris dentro del campo, se acepta con Tab): templates/actividades/components/solicitante.html.
+   Detrás del campo real hay una copia de solo lectura que muestra lo escrito más el resto sugerido */
+.campo-sugerencia { position: relative; }
+.campo-sugerencia .sugerencia-fantasma {
+    position: absolute; inset: 0; color: #9aa0a6; background-color: #fff; pointer-events: none;
+}
+.campo-sugerencia .sugerencia-real { position: relative; background-color: transparent; }
+
+/* Tabla lateral de Mi Gestión: Avance Actual del mismo cargo. Con muchos funcionarios se desplaza dentro de la tarjeta */
+.ranking-cargo { max-height: 340px; overflow-y: auto; border: 0; border-radius: 0 0 .75rem .75rem; }
+.ranking-cargo thead th { position: sticky; top: 0; z-index: 1; }
+.tabla-sgr tr.ranking-yo td { background-color: #f9dcdc; }
+/* En pantallas angostas el framework municipal convierte cada fila en un bloque apilado; esta tabla tiene solo 4
+   columnas cortas, así que se mantiene como tabla normal */
+@media screen and (max-width: 768px) {
+    .ranking-cargo thead { display: table-header-group; }
+    .ranking-cargo tr { display: table-row; margin-bottom: 0; }
+    .ranking-cargo td { display: table-cell; border-bottom: 1px solid #eceef1; }
+}
+
+/* Barra de pestañas: cada pestaña en una sola línea; los menús (Seguimiento, Administración) con el color municipal */
+#sgrTabs .nav-link { white-space: nowrap; }
+#sgrTabs .dropdown-menu { font-size: .9rem; text-transform: none; }
+#sgrTabs .dropdown-item.active,
+#sgrTabs .dropdown-item:active { background-color: #AD0000; color: #ffffff; }
+#sgrTabs .dropdown-item.active i,
+#sgrTabs .dropdown-item:active i { color: #ffffff !important; }

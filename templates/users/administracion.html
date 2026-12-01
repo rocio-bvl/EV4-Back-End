@@ -1,0 +1,763 @@
+{% extends 'base.html' %}
+{% block barra_pestanas %}{% include 'users/components/barra_admin.html' %}{% endblock %}
+
+{% block title %}Administración | Ilustre Municipalidad de La Serena{% endblock %}
+
+{% block content %}
+{% comment %}
+Una sola pantalla para tres roles (la vista envía 'vista'):
+- admin: pestaña "Gestión" (delegaciones y usuarios de cualquier perfil, con agregar, modificar, desactivar y
+  eliminar) y "Metas".
+- coordinador: "Gestión" (delegaciones con sus territorios, y Delegados y Funcionarios) y "Metas" para visualizar.
+- delegado: "Funcionarios" (los de su delegación, filtro por territorio) y "Metas" de su delegación.
+Los formularios de eliminar llevan data-confirmar: base.html pide la confirmación con SweetAlert.
+{% endcomment %}
+<main class="container py-4">
+    {# Banner del título: degradado con los rojos institucionales y símbolos de administración difuminados (decorativos) #}
+    <div class="sgr-banner-admin mb-4">
+        <div class="sgr-banner-admin-simbolos" aria-hidden="true">
+            <i class="bi bi-gear-fill s1"></i><i class="bi bi-people-fill s2"></i><i class="bi bi-diagram-3-fill s3"></i>
+            <i class="bi bi-shield-lock-fill s4"></i><i class="bi bi-sliders s5"></i><i class="bi bi-bullseye s6"></i>
+            <i class="bi bi-clipboard-data-fill s7"></i><i class="bi bi-calendar3 s8"></i>
+        </div>
+        <h1 class="sgr-banner-admin-titulo">
+            {% if seccion == 'delegaciones' %}Delegaciones
+            {% elif seccion == 'usuarios' %}{% if solo_mi_delegacion %}Funcionarios de {{ request.user.delegacion }}{% else %}Usuarios{% endif %}
+            {% elif seccion == 'metas' %}Metas y periodos
+            {% else %}{% if solo_mi_delegacion %}Mi Delegación: {{ request.user.delegacion }}{% else %}Administración del Sistema SGR{% endif %}{% endif %}
+        </h1>
+    </div>
+
+    {% if messages %}
+        {% for message in messages %}
+            <div class="alert alert-{{ message.tags }} alert-dismissible fade show shadow-sm" role="alert">
+                {{ message }}
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Cerrar"></button>
+            </div>
+        {% endfor %}
+    {% endif %}
+
+    {# Cada sección se elige en la barra roja de Administración (?pestana=); las demás van ocultas en la página #}
+    <div class="tab-content" id="adminTabContent">
+        <!-- Panel: una tarjeta por sección -->
+        <div class="tab-pane fade {% if seccion == 'inicio' %}show active{% endif %}" id="seccion-inicio">
+            <div class="row g-4">
+                {% if not solo_mi_delegacion %}
+                <div class="col-md-6 col-xl-3">
+                    <a href="?pestana=delegaciones" class="card border-0 h-100 text-decoration-none tarjeta-seccion">
+                        <div class="card-body p-4">
+                            <span class="tarjeta-seccion-icono"><i class="bi bi-diagram-3"></i></span>
+                            <h5 class="fw-bold text-dark mt-3 mb-1">Delegaciones</h5>
+                            <p class="text-muted small mb-3">Delegaciones, sus territorios, delegados y funcionarios.</p>
+                            <span class="tarjeta-seccion-dato">{{ delegaciones|length }} delegaci{{ delegaciones|length|pluralize:"ón,ones" }}</span>
+                        </div>
+                    </a>
+                </div>
+                {% endif %}
+                <div class="col-md-6 col-xl-3">
+                    <a href="?pestana=usuarios" class="card border-0 h-100 text-decoration-none tarjeta-seccion">
+                        <div class="card-body p-4">
+                            <span class="tarjeta-seccion-icono"><i class="bi bi-people"></i></span>
+                            <h5 class="fw-bold text-dark mt-3 mb-1">{% if solo_mi_delegacion %}Funcionarios{% else %}Usuarios{% endif %}</h5>
+                            <p class="text-muted small mb-3">{% if solo_mi_delegacion %}Agregar, editar y desactivar a los funcionarios de su delegación.{% else %}Crear, editar, desactivar y asignar perfil.{% endif %}</p>
+                            <span class="tarjeta-seccion-dato">{{ lista_usuarios|length }} usuario{{ lista_usuarios|length|pluralize }}</span>
+                        </div>
+                    </a>
+                </div>
+                {% if perms.IndicadoresApp.view_metadesempeno %}
+                <div class="col-md-6 col-xl-3">
+                    <a href="?pestana=metas" class="card border-0 h-100 text-decoration-none tarjeta-seccion">
+                        <div class="card-body p-4">
+                            <span class="tarjeta-seccion-icono"><i class="bi bi-bullseye"></i></span>
+                            <h5 class="fw-bold text-dark mt-3 mb-1">Metas y periodos</h5>
+                            <p class="text-muted small mb-3">{% if form_meta %}Metas, ponderación por cargo y periodos de medición.{% else %}Consulta de las metas del periodo.{% endif %}</p>
+                            <span class="tarjeta-seccion-dato">{% if periodo_activo %}Vigente: {{ periodo_activo }}{% else %}Sin periodo vigente{% endif %}</span>
+                        </div>
+                    </a>
+                </div>
+                {% endif %}
+                {% if request.user.puede_administrar %}
+                <div class="col-md-6 col-xl-3">
+                    <a href="{% url 'auditoria:logs' %}" class="card border-0 h-100 text-decoration-none tarjeta-seccion">
+                        <div class="card-body p-4">
+                            <span class="tarjeta-seccion-icono"><i class="bi bi-clock-history"></i></span>
+                            <h5 class="fw-bold text-dark mt-3 mb-1">Auditoría</h5>
+                            <p class="text-muted small mb-3">Quién hizo qué, cuándo y desde dónde. Solo lectura.</p>
+                            <span class="tarjeta-seccion-dato">Registro de eventos</span>
+                        </div>
+                    </a>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- Pestaña 1: Gestión / Usuarios -->
+        <div class="tab-pane fade {% if seccion == 'delegaciones' or seccion == 'usuarios' %}show active{% endif %}" id="users">
+
+            <div class="tab-content">
+                {% if vista != 'delegado' %}
+                <!-- Delegaciones: Delegado(s), territorios con sus Funcionarios -->
+                <div class="tab-pane fade {% if seccion == 'delegaciones' %}show active{% endif %}" id="apartado-delegaciones">
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <h5 class="m-0 fw-bold">Delegaciones</h5>
+                        {% if request.user.puede_gestionar_delegaciones %}
+                        <a href="{% url 'users:delegacion_crear' %}" class="btn btn-muni btn-sm"><i class="bi bi-plus-circle me-1"></i>Agregar delegación</a>
+                        {% endif %}
+                    </div>
+                    {# Buscador de delegaciones: por nombre, ámbito o nombre de un territorio #}
+                    <form method="get" class="row g-2 align-items-end mb-3">
+                        <div class="col-md-5">
+                            <label class="form-label small mb-1" for="f_q_delegacion">Buscar</label>
+                            <input type="search" name="q_delegacion" id="f_q_delegacion" value="{{ buscar_delegacion }}" class="form-control form-control-sm" placeholder="Nombre, ámbito o territorio">
+                        </div>
+                        <div class="col-md-3 d-flex gap-1">
+                            <button type="submit" class="btn btn-sm btn-muni flex-grow-1"><i class="bi bi-search me-1"></i>Buscar</button>
+                            <a href="?" class="btn btn-sm btn-outline-secondary">Limpiar</a>
+                        </div>
+                    </form>
+                    <div class="row g-3">
+                        {% for item in delegaciones %}
+                        <div class="col-lg-6">
+                            <div class="card shadow-sm border-0 h-100">
+                                <div class="card-header bg-muni-b1 text-white d-flex justify-content-between align-items-center">
+                                    <span class="fw-bold">{{ item.delegacion }}
+                                        <small class="fw-normal opacity-75">· {{ item.delegacion.ambito|default:"Sin ámbito" }} · {{ item.total_funcionarios }} funcionario{{ item.total_funcionarios|pluralize }}</small>
+                                    </span>
+                                    {% if item.delegacion.estado != 'ACTIVO' %}<span class="badge bg-gris-50">INACTIVA</span>{% endif %}
+                                </div>
+                                <div class="card-body small">
+                                    <p class="mb-2"><span class="text-muted">Delegado:</span>
+                                        {% for delegado in item.delegados %}
+                                            <strong>{{ delegado.get_full_name|default:delegado.username }}</strong>{% if request.user.puede_gestionar_delegaciones %} <a href="{% url 'users:usuario_editar' delegado.pk %}" title="Modificar"><i class="bi bi-pencil-square"></i></a>{% endif %}{% if not forloop.last %}, {% endif %}
+                                        {% empty %}
+                                            <span class="text-danger">Sin Delegado asignado</span>
+                                        {% endfor %}
+                                    </p>
+                                    {% for bloque in item.territorios %}
+                                    <div class="border rounded p-2 mb-2">
+                                        <div class="fw-semibold"><i class="bi bi-geo-alt me-1 text-danger"></i>{{ bloque.territorio.nombre }}
+                                            {% if bloque.territorio.estado != 'ACTIVO' %}<span class="badge bg-gris-50 ms-1">Inactivo</span>{% endif %}</div>
+                                        {% for funcionario in bloque.funcionarios %}
+                                            <span class="badge bg-light text-dark border me-1 mt-1">{{ funcionario.get_full_name|default:funcionario.username }}{% if request.user.puede_gestionar_delegaciones %} <a href="{% url 'users:usuario_editar' funcionario.pk %}" title="Modificar"><i class="bi bi-pencil-square"></i></a>{% endif %}</span>
+                                        {% empty %}
+                                            <span class="text-muted">Sin funcionarios asignados</span>
+                                        {% endfor %}
+                                    </div>
+                                    {% empty %}
+                                    <p class="text-muted mb-2">Sin territorios registrados.</p>
+                                    {% endfor %}
+                                    {% if item.sin_territorio %}
+                                    <div class="border border-warning rounded p-2 mb-2">
+                                        <div class="fw-semibold text-warning-emphasis">Funcionarios sin territorio</div>
+                                        {% for funcionario in item.sin_territorio %}
+                                            <span class="badge bg-light text-dark border me-1 mt-1">{{ funcionario.get_full_name|default:funcionario.username }}{% if request.user.puede_gestionar_delegaciones %} <a href="{% url 'users:usuario_editar' funcionario.pk %}" title="Asignar territorio"><i class="bi bi-pencil-square"></i></a>{% endif %}</span>
+                                        {% endfor %}
+                                    </div>
+                                    {% endif %}
+                                </div>
+                                {% if request.user.puede_gestionar_delegaciones %}
+                                <div class="card-footer bg-white d-flex justify-content-end gap-2">
+                                    <a href="{% url 'users:delegacion_editar' item.delegacion.pk %}" class="btn btn-sm btn-outline-warning"><i class="bi bi-pencil-square me-1"></i>Modificar</a>
+                                    <form method="post" action="{% url 'users:delegacion_eliminar' item.delegacion.pk %}" data-confirmar="¿Eliminar la delegación {{ item.delegacion }}? Esta acción no se puede deshacer.">
+                                        {% csrf_token %}
+                                        <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash me-1"></i>Eliminar</button>
+                                    </form>
+                                </div>
+                                {% endif %}
+                            </div>
+                        </div>
+                        {% empty %}
+                        <p class="text-muted">{% if buscar_delegacion %}Ninguna delegación coincide con "{{ buscar_delegacion }}".{% else %}No hay delegaciones registradas.{% endif %}</p>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% endif %}
+
+                <!-- Usuarios con filtros -->
+                <div class="tab-pane fade {% if seccion == 'usuarios' %}show active{% endif %}" id="apartado-usuarios">
+                    <div class="card shadow-sm border-0 p-3">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                            <h5 class="m-0 fw-bold">{% if solo_mi_delegacion %}Funcionarios de mi delegación{% else %}Usuarios{% endif %}</h5>
+                            {% if request.user.puede_gestionar_usuarios %}
+                            <button type="button" class="btn btn-muni btn-sm" data-bs-toggle="modal" data-bs-target="#modalCrearUsuario">
+                                <i class="bi bi-person-plus me-1"></i>{% if solo_mi_delegacion %}Agregar Funcionario{% else %}Agregar Usuario{% endif %}
+                            </button>
+                            {% endif %}
+                        </div>
+
+                        <form method="get" class="row g-2 align-items-end mb-3">
+                            <input type="hidden" name="pestana" value="usuarios">
+                            {% if not solo_mi_delegacion %}
+                            <div class="col-md-3">
+                                <label class="form-label small mb-1" for="f_q">Buscar</label>
+                                <input type="search" name="q" id="f_q" value="{{ filtros.q }}" class="form-control form-control-sm" placeholder="Nombre, RUT o correo">
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label small mb-1" for="f_cargo">Cargo</label>
+                                <select name="cargo" id="f_cargo" class="form-select form-select-sm">
+                                    <option value="">Todos</option>
+                                    {% for cargo in cargos %}
+                                    <option value="{{ cargo.pk }}" {% if filtros.cargo == cargo.pk|stringformat:"s" %}selected{% endif %}>{{ cargo.nombre }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label small mb-1" for="f_delegacion_usuarios">Delegación</label>
+                                <select name="f_delegacion" id="f_delegacion_usuarios" class="form-select form-select-sm">
+                                    <option value="">Todas</option>
+                                    {% for valor, texto in opciones_delegacion %}{% if valor != 'GENERAL' %}
+                                    <option value="{{ valor }}" {% if filtros.delegacion == valor %}selected{% endif %}>{{ texto }}</option>
+                                    {% endif %}{% endfor %}
+                                </select>
+                            </div>
+                            {% endif %}
+                            <div class="col-md-3">
+                                <label class="form-label small mb-1" for="f_territorio">Territorio</label>
+                                <select name="territorio" id="f_territorio" class="form-select form-select-sm">
+                                    <option value="">Todos</option>
+                                    {% for territorio in territorios %}
+                                    <option value="{{ territorio.pk }}" {% if filtros.territorio == territorio.pk|stringformat:"s" %}selected{% endif %}>{{ territorio.nombre }}{% if not solo_mi_delegacion %} ({{ territorio.delegacion }}){% endif %}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <div class="col-md-2 d-flex gap-1">
+                                <button type="submit" class="btn btn-sm btn-muni flex-grow-1"><i class="bi bi-funnel me-1"></i>Filtrar</button>
+                                <a href="?pestana=usuarios" class="btn btn-sm btn-outline-secondary">Limpiar</a>
+                            </div>
+                        </form>
+
+                        <div class="tarjeta-tabla table-responsive">
+                            <table class="table table-hover tabla-sgr align-middle mb-0">
+                                <thead>
+                                    <tr>
+                                        <th>NOMBRE</th>
+                                        <th>ROL</th>
+                                        <th>CARGO</th>
+                                        <th>DELEGACIÓN</th>
+                                        <th>TERRITORIO</th>
+                                        <th>CONTACTO</th>
+                                        {% if request.user.puede_gestionar_usuarios %}<th class="text-center">ACCIONES</th>{% endif %}
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for usr in lista_usuarios %}
+                                    <tr>
+                                        <td>
+                                            <span class="fw-bold">{{ usr.get_full_name|default:usr.username }}</span>
+                                            {% if not usr.is_active %}<span class="badge bg-gris-50 ms-1">INACTIVO</span>{% endif %}
+                                            <small class="d-block text-muted">{{ usr.username }}</small>
+                                        </td>
+                                        <td>{{ usr.rol|default:"Sin rol" }}</td>
+                                        <td>{{ usr.cargo|default:"-" }}</td>
+                                        <td>{{ usr.delegacion|default:"General" }}</td>
+                                        <td>{{ usr.territorio|default:"-" }}</td>
+                                        <td><small>{{ usr.email|default:"-" }}<br>{{ usr.telefono|default:"Sin teléfono" }}</small></td>
+                                        {% if request.user.puede_gestionar_usuarios %}
+                                        <td class="text-center">
+                                            {% if usr.editable %}
+                                            <div class="d-flex flex-nowrap gap-1 justify-content-center">
+                                                <a href="{% url 'users:usuario_editar' usr.pk %}" class="btn btn-sm btn-outline-warning" data-bs-toggle="tooltip" title="Modificar" aria-label="Modificar"><i class="bi bi-pencil-square"></i></a>
+                                                {% if usr.pk != request.user.pk %}
+                                                <form method="post" action="{% url 'users:usuario_desactivar' usr.pk %}">
+                                                    {% csrf_token %}
+                                                    {% if usr.is_active %}
+                                                    <button type="submit" class="btn btn-sm btn-outline-secondary" data-bs-toggle="tooltip" title="Desactivar" aria-label="Desactivar"><i class="bi bi-person-slash"></i></button>
+                                                    {% else %}
+                                                    <button type="submit" class="btn btn-sm btn-outline-success" data-bs-toggle="tooltip" title="Activar" aria-label="Activar"><i class="bi bi-person-check"></i></button>
+                                                    {% endif %}
+                                                </form>
+                                                {% endif %}
+                                                {% if usr.eliminable %}
+                                                <form method="post" action="{% url 'users:usuario_eliminar' usr.pk %}" data-confirmar="¿Eliminar a {{ usr.get_full_name|default:usr.username }}? Si tiene actividades registradas no se podrá eliminar; en ese caso, desactívelo.">
+                                                    {% csrf_token %}
+                                                    <button type="submit" class="btn btn-sm btn-outline-danger" data-bs-toggle="tooltip" title="Eliminar" aria-label="Eliminar"><i class="bi bi-trash"></i></button>
+                                                </form>
+                                                {% endif %}
+                                            </div>
+                                            {% endif %}
+                                        </td>
+                                        {% endif %}
+                                    </tr>
+                                    {% empty %}
+                                    <tr><td colspan="7" class="text-center text-muted py-4">No hay usuarios que cumplan los filtros.</td></tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Metas y periodos: metas y ponderación (Metas) y periodos de medición, en una sola sección -->
+        <div class="tab-pane fade {% if seccion == 'metas' %}show active{% endif %}" id="seccion-metas">
+        {% if form_periodo %}
+        <ul class="nav nav-pills mb-3" role="tablist">
+            <li class="nav-item"><button class="nav-link {% if pestana != 'periodos' %}active{% endif %}" id="goals-tab" data-bs-toggle="pill" data-bs-target="#goals" type="button"><i class="bi bi-bullseye me-1"></i>Metas y ponderación</button></li>
+            <li class="nav-item"><button class="nav-link {% if pestana == 'periodos' %}active{% endif %}" id="periods-tab" data-bs-toggle="pill" data-bs-target="#periods" type="button"><i class="bi bi-calendar-range me-1"></i>Periodos</button></li>
+        </ul>
+        {% endif %}
+        <div class="tab-content">
+        <div class="tab-pane fade {% if pestana != 'periodos' or not form_periodo %}show active{% endif %}" id="goals">
+            {% if form_meta %}
+            {# Ponderación (RF-006): una sola por cargo e ítem para toda la municipalidad. Coordinador y Administrador #}
+            <div class="card shadow-sm border-0 p-3 mb-4">
+                <h5 class="fw-bold">Ponderación por cargo</h5>
+                <p class="text-muted small mb-0">
+                    El ponderador es cuánto pesa cada ítem en la nota de un cargo. Vale para toda la municipalidad y los de un cargo deben sumar 100%:
+                    mientras no sumen 100%, los funcionarios de ese cargo no se miden. Si el ítem ya tiene ponderador, se actualiza.
+                </p>
+                <form method="post" action="{% url 'indicadores:guardar_ponderacion' %}" class="mt-3">
+                    {% csrf_token %}
+                    <div class="row g-3 align-items-end">
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" for="pond_cargo">Cargo</label>
+                            <select name="cargo" id="pond_cargo" class="form-select" required>
+                                <option value="" selected disabled>Seleccione un cargo...</option>
+                                {% for cargo in cargos %}
+                                <option value="{{ cargo.id }}">{{ cargo.nombre }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" for="pond_item">Ítem de gestión</label>
+                            <select name="item" id="pond_item" class="form-select" required>
+                                <option value="" selected disabled>Seleccione un ítem...</option>
+                                {% for item in items_gestion %}
+                                <option value="{{ item.id }}">{{ item.nombre }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label fw-semibold" for="pond_valor">Ponderador (%)</label>
+                            <input type="number" name="ponderador" id="pond_valor" class="form-control" min="0.01" max="100" step="0.01" placeholder="Ej: 40" required>
+                        </div>
+                        <div class="col-md-2 d-grid">
+                            <button type="submit" class="btn btn-muni fw-bold" {% if not hay_periodo %}disabled{% endif %}>
+                                <i class="bi bi-check-lg me-1"></i>Guardar ponderación
+                            </button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+
+            <div class="card shadow-sm border-0 p-3 mb-4">
+                <h5 class="fw-bold">Agregar meta</h5>
+                <p class="text-muted small mb-0">
+                    Cada meta indica cuántas actividades validadas debe lograr un cargo en el trimestre para un ítem que ya tenga ponderación.
+                    La meta general vale para toda la municipalidad; con una delegación, cambia el valor objetivo de ese ítem solo en esa delegación
+                    (el ponderador sigue siendo el mismo). Si la meta ya existe, se actualiza.
+                </p>
+                <form method="post" action="{% url 'indicadores:guardar_metas' %}" class="mt-3">
+                    {% csrf_token %}
+                    <div class="row g-3 align-items-end">
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" for="meta_periodo">Periodo trimestral</label>
+                            <input type="text" id="meta_periodo" class="form-control" value="{{ periodo_activo.nombre|default:'Sin periodo vigente' }}" readonly>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" for="meta_alcance">Alcance</label>
+                            <select name="alcance" id="meta_alcance" class="form-select">
+                                {% for valor, texto in form_meta.fields.alcance.choices %}
+                                <option value="{{ valor }}">{{ texto }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" for="meta_cargo">Cargo destino</label>
+                            <select name="cargo" id="meta_cargo" class="form-select" required>
+                                <option value="" selected disabled>Seleccione un cargo...</option>
+                                {% for cargo in cargos %}
+                                <option value="{{ cargo.id }}">{{ cargo.nombre }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" for="meta_item">Ítem de gestión</label>
+                            <select name="item" id="meta_item" class="form-select" required>
+                                <option value="" selected disabled>Seleccione un ítem...</option>
+                                {% for item in items_gestion %}
+                                <option value="{{ item.id }}">{{ item.nombre }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label fw-semibold" for="meta_valor">Meta del trimestre</label>
+                            <input type="number" name="valor_objetivo" id="meta_valor" class="form-control" min="1" step="1" placeholder="Ej: 30" required>
+                        </div>
+                        <div class="col-md-2 d-grid">
+                            <button type="submit" class="btn btn-muni fw-bold" {% if not hay_periodo %}disabled{% endif %}>
+                                <i class="bi bi-check-lg me-1"></i>Guardar meta
+                            </button>
+                        </div>
+                    </div>
+                    {% if not hay_periodo %}
+                    <div class="alert alert-warning mt-3 mb-0">No hay un periodo vigente. Créelo en la pestaña Periodos para poder definir metas.</div>
+                    {% endif %}
+                </form>
+            </div>
+            {% else %}
+            <div class="alert alert-light border small"><i class="bi bi-eye me-1"></i>Vista de consulta: las metas y las ponderaciones las definen el Coordinador y el Administrador.</div>
+            {% endif %}
+
+            <div class="card shadow-sm border-0 p-3 mb-4">
+                <h5 class="fw-bold">Ponderación del periodo vigente</h5>
+                {% for bloque in ponderaciones %}
+                <div class="tarjeta-tabla table-responsive mt-2 mb-3">
+                    <table class="table table-hover tabla-sgr mb-0">
+                        <thead>
+                            <tr>
+                                <th>{{ bloque.cargo.nombre }}</th>
+                                <th colspan="2" class="text-center">
+                                    Total {{ bloque.total }}%
+                                    {% if bloque.total == 100 %}<span class="badge bg-success ms-1">OK</span>
+                                    {% else %}<span class="badge bg-warning text-dark ms-1">Faltan {{ bloque.faltan }}%: este cargo no se mide</span>{% endif %}
+                                </th>
+                            </tr>
+                            <tr class="text-center">
+                                <th>Ítem</th>
+                                <th>Ponderador</th>
+                                <th>Acciones</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for ponderacion in bloque.filas %}
+                            <tr>
+                                <td>{{ ponderacion.item.nombre }}</td>
+                                <td class="text-center">{{ ponderacion.ponderador }}%</td>
+                                <td class="text-center">
+                                    {% if ponderacion.editable %}
+                                    <div class="d-flex gap-1 justify-content-center">
+                                        <a href="{% url 'indicadores:ponderacion_editar' ponderacion.pk %}" class="btn btn-sm btn-outline-warning"><i class="bi bi-pencil-square me-1"></i>Modificar</a>
+                                        <form method="post" action="{% url 'indicadores:ponderacion_eliminar' ponderacion.pk %}" data-confirmar="¿Quitar la ponderación de {{ ponderacion.item.nombre }} para {{ bloque.cargo.nombre }}?">
+                                            {% csrf_token %}
+                                            <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash me-1"></i>Eliminar</button>
+                                        </form>
+                                    </div>
+                                    {% else %}
+                                    <span class="text-muted small">Solo lectura</span>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% empty %}
+                <p class="text-muted mb-0">Aún no hay ponderaciones definidas para el periodo vigente.</p>
+                {% endfor %}
+            </div>
+
+            <div class="card shadow-sm border-0 p-3">
+                <h5 class="fw-bold">Metas del periodo vigente</h5>
+                {# Buscador de metas: por cargo o ítem. Conserva la delegación elegida en la barra superior #}
+                <form method="get" class="row g-2 align-items-end mb-2">
+                    <input type="hidden" name="pestana" value="metas">
+                    {% if request.GET.delegacion %}<input type="hidden" name="delegacion" value="{{ request.GET.delegacion }}">{% endif %}
+                    <div class="col-md-5">
+                        <label class="form-label small mb-1" for="f_q_meta">Buscar</label>
+                        <input type="search" name="q_meta" id="f_q_meta" value="{{ buscar_meta }}" class="form-control form-control-sm" placeholder="Cargo o ítem de gestión">
+                    </div>
+                    <div class="col-md-3 d-flex gap-1">
+                        <button type="submit" class="btn btn-sm btn-muni flex-grow-1"><i class="bi bi-search me-1"></i>Buscar</button>
+                        <a href="?pestana=metas{% if request.GET.delegacion %}&delegacion={{ request.GET.delegacion }}{% endif %}" class="btn btn-sm btn-outline-secondary">Limpiar</a>
+                    </div>
+                </form>
+                {% if aviso_metas %}
+                <div class="alert alert-warning small mb-2"><i class="bi bi-info-circle me-1"></i>{{ aviso_metas }}</div>
+                {% endif %}
+                {% for grupo in metas_agrupadas %}
+                <h6 class="fw-bold mt-3 {% if grupo.general %}text-danger{% endif %}"><i class="bi {% if grupo.general %}bi-building{% else %}bi-geo-alt{% endif %} me-1"></i>{{ grupo.nombre }}</h6>
+                {% if not grupo.general %}<p class="text-muted small mb-1">Los ítems que no aparecen aquí usan la meta general.</p>{% endif %}
+                {% for bloque in grupo.cargos %}
+                <div class="tarjeta-tabla table-responsive mt-2 mb-3">
+                    <table class="table table-hover tabla-sgr mb-0">
+                        <thead>
+                            <tr>
+                                <th colspan="4">{{ bloque.cargo.nombre }}</th>
+                            </tr>
+                            <tr class="text-center">
+                                <th>Ítem</th>
+                                <th>Meta</th>
+                                <th>Ponderador</th>
+                                <th>Acciones</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for meta in bloque.metas %}
+                            <tr>
+                                <td>{{ meta.item.nombre }}</td>
+                                <td class="text-center">{{ meta.valor_objetivo }} {{ meta.unidad }}</td>
+                                <td class="text-center">{{ meta.ponderador }}%</td>
+                                <td class="text-center">
+                                    {% if meta.editable %}
+                                    <div class="d-flex gap-1 justify-content-center">
+                                        <a href="{% url 'indicadores:meta_editar' meta.pk %}" class="btn btn-sm btn-outline-warning"><i class="bi bi-pencil-square me-1"></i>Modificar</a>
+                                        <form method="post" action="{% url 'indicadores:meta_eliminar' meta.pk %}" data-confirmar="¿Eliminar la meta de {{ meta.item.nombre }} para {{ bloque.cargo.nombre }}?">
+                                            {% csrf_token %}
+                                            <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash me-1"></i>Eliminar</button>
+                                        </form>
+                                    </div>
+                                    {% else %}
+                                    <span class="text-muted small">Solo lectura</span>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% endfor %}
+                {% empty %}
+                <p class="text-muted mb-0">{% if buscar_meta %}Ninguna meta coincide con "{{ buscar_meta }}".{% else %}Aún no hay metas definidas para el periodo vigente.{% endif %}</p>
+                {% endfor %}
+            </div>
+        </div>
+
+        {% if form_periodo %}
+        <!-- Periodos de medición (RF-005, RF-007): Coordinador y Administrador -->
+        <div class="tab-pane fade {% if pestana == 'periodos' %}show active{% endif %}" id="periods">
+            <div class="card shadow-sm border-0 p-3 mb-4">
+                <h5 class="fw-bold">Nuevo periodo de medición</h5>
+                <p class="text-muted small mb-0">
+                    El periodo fija las fechas, los días computables (vacío: se calculan con las fechas), los umbrales del semáforo,
+                    el tope de cumplimiento por ítem y lo que suma cada felicitación. Dos periodos no pueden cruzarse.
+                </p>
+                <form method="post" action="{% url 'indicadores:periodo_crear' %}" class="mt-3">
+                    {% csrf_token %}
+                    <div class="row g-3 align-items-end">
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" for="per_nombre">Nombre</label>
+                            <input type="text" name="nombre" id="per_nombre" class="form-control" placeholder="Ej: T1 - 2027" required>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" for="per_fecha_inicio">Fecha de inicio</label>
+                            <input type="date" name="fecha_inicio" id="per_fecha_inicio" class="form-control" required>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" for="per_fecha_termino">Fecha de término</label>
+                            <input type="date" name="fecha_termino" id="per_fecha_termino" class="form-control" required>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" for="per_dias_computables">Días computables</label>
+                            <input type="number" name="dias_computables" id="per_dias_computables" class="form-control" placeholder="Vacío: se calculan" min="1">
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" for="per_umbral_verde">Umbral verde (%)</label>
+                            <input type="number" name="umbral_verde" id="per_umbral_verde" class="form-control" placeholder="100" step="0.01" required value="100">
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" for="per_umbral_ambar">Umbral ámbar (%)</label>
+                            <input type="number" name="umbral_ambar" id="per_umbral_ambar" class="form-control" placeholder="60" step="0.01" required value="60">
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" for="per_umbral_colectivo">Umbral colectivo (%)</label>
+                            <input type="number" name="umbral_colectivo" id="per_umbral_colectivo" class="form-control" placeholder="80" step="0.01" required value="80">
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" for="per_tope_cumplimiento">Tope de cumplimiento (%)</label>
+                            <input type="number" name="tope_cumplimiento" id="per_tope_cumplimiento" class="form-control" placeholder="120" step="0.01" required value="120">
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold" for="per_puntos_felicitacion">Puntos por felicitación</label>
+                            <input type="number" name="puntos_felicitacion" id="per_puntos_felicitacion" class="form-control" placeholder="1" step="0.01" required value="1">
+                        </div>
+                        <div class="col-md-4 d-grid">
+                            <button type="submit" class="btn btn-muni fw-bold"><i class="bi bi-check-lg me-1"></i>Guardar periodo</button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+
+            <div class="card shadow-sm border-0 p-3">
+                <h5 class="fw-bold">Periodos registrados</h5>
+                <div class="tarjeta-tabla table-responsive mt-2">
+                    <table class="table table-hover tabla-sgr mb-0 text-center">
+                        <thead>
+                            <tr>
+                                <th class="text-start">Periodo</th>
+                                <th>Fechas</th>
+                                <th>Días</th>
+                                <th>Verde / Ámbar</th>
+                                <th>Colectivo</th>
+                                <th>Tope</th>
+                                <th>Felicitación</th>
+                                <th>Estado</th>
+                                <th>Acciones</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for per in periodos %}
+                            <tr>
+                                <td class="text-start">{{ per }}{% if per.pk == periodo_activo.pk %} <span class="badge bg-success ms-1">Vigente</span>{% endif %}</td>
+                                <td>{{ per.fecha_inicio|date:"d/m/Y" }} a {{ per.fecha_termino|date:"d/m/Y" }}</td>
+                                <td>{{ per.dias_computables }}</td>
+                                <td>{{ per.umbral_verde|floatformat:0 }}% / {{ per.umbral_ambar|floatformat:0 }}%</td>
+                                <td>{{ per.umbral_colectivo|floatformat:0 }}%</td>
+                                <td>{{ per.tope_cumplimiento|floatformat:0 }}%</td>
+                                <td>{{ per.puntos_felicitacion }} pp</td>
+                                <td>{% if per.periodo_cerrado %}<span class="badge bg-secondary">Cerrado</span>{% else %}<span class="badge bg-success">Abierto</span>{% endif %}</td>
+                                <td>
+                                    <div class="d-flex gap-1 justify-content-center">
+                                        <a href="{% url 'indicadores:periodo_editar' per.pk %}" class="btn btn-sm btn-outline-warning"><i class="bi bi-pencil-square me-1"></i>Modificar</a>
+                                        <form method="post" action="{% url 'indicadores:periodo_estado' per.pk %}" data-confirmar="{% if per.periodo_cerrado %}¿Reabrir {{ per }}? Se podrán volver a registrar actividades.{% else %}¿Cerrar {{ per }}? No se podrán registrar más actividades en él.{% endif %}">
+                                            {% csrf_token %}
+                                            <button type="submit" class="btn btn-sm btn-outline-secondary text-nowrap">{% if per.periodo_cerrado %}<i class="bi bi-unlock me-1"></i>Reabrir{% else %}<i class="bi bi-lock me-1"></i>Cerrar{% endif %}</button>
+                                        </form>
+                                    </div>
+                                </td>
+                            </tr>
+                            {% empty %}
+                            <tr><td colspan="9" class="text-muted py-3">Aún no hay periodos registrados.</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+        {% endif %}
+        </div>
+        </div>
+    </div>
+</main>
+
+{% if request.user.puede_gestionar_usuarios %}
+<!-- Modal para crear usuario -->
+<div class="modal fade" id="modalCrearUsuario" tabindex="-1" aria-labelledby="modalCrearUsuarioLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content">
+            <div class="modal-header bg-muni text-white">
+                <h5 class="modal-title fw-bold" id="modalCrearUsuarioLabel"><i class="bi bi-person-plus me-2"></i>{% if solo_mi_delegacion %}Registrar Nuevo Funcionario{% else %}Registrar Nuevo Usuario SGR{% endif %}</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <form method="post" action="{% url 'users:usuario_crear' %}">
+                {% csrf_token %}
+                <div class="modal-body p-4">
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">RUT</label>
+                            <input type="text" name="rut" class="form-control" placeholder="12.345.678-K" required data-rut>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Correo Electrónico</label>
+                            <input type="email" name="email" class="form-control" placeholder="ejemplo@laserena.cl" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Nombres</label>
+                            <input type="text" name="first_name" class="form-control" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Apellidos</label>
+                            <input type="text" name="last_name" class="form-control" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Teléfono</label>
+                            <input type="tel" name="telefono" maxlength="20" class="form-control" placeholder="Ej: 9 1234 5678" data-telefono>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Perfil (grupo)</label>
+                            <select name="rol" id="crear_rol" class="form-select" required>
+                                {% for valor, texto in roles_asignables %}
+                                <option value="{{ valor }}" {% if valor == 'Funcionario' %}selected{% endif %}>{{ texto }}</option>
+                                {% endfor %}
+                            </select>
+                            {% if solo_mi_delegacion %}<small class="text-muted">El Delegado solo crea Funcionarios de su delegación.</small>{% endif %}
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Cargo Municipal</label>
+                            <select name="cargo" class="form-select">
+                                <option value="">Sin cargo</option>
+                                {% for cargo in cargos %}
+                                <option value="{{ cargo.codigo }}">{{ cargo.nombre }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Delegación</label>
+                            {% if solo_mi_delegacion %}
+                            <input type="hidden" name="delegacion" id="crear_delegacion" value="{{ request.user.delegacion.nombre }}">
+                            <input type="text" class="form-control bg-light" value="{{ request.user.delegacion }}" readonly>
+                            {% else %}
+                            <select name="delegacion" id="crear_delegacion" class="form-select">
+                                {% for valor, texto in opciones_delegacion %}
+                                <option value="{{ valor }}" {% if valor == 'GENERAL' %}selected{% endif %}>{{ texto }}</option>
+                                {% endfor %}
+                            </select>
+                            <small class="text-muted">Funcionarios y Delegados deben tener delegación.</small>
+                            {% endif %}
+                        </div>
+                        <div class="col-md-6" id="bloque_territorio">
+                            <label class="form-label fw-semibold">Territorio (solo Funcionarios)</label>
+                            <select name="territorio" id="crear_territorio" class="form-select">
+                                <option value="">Sin territorio</option>
+                                {% for territorio in territorios %}
+                                <option value="{{ territorio.pk }}" data-delegacion="{{ territorio.delegacion.nombre }}">{{ territorio.nombre }}{% if not solo_mi_delegacion %} ({{ territorio.delegacion }}){% endif %}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        {% if contrasena_temporal %}
+                        <div class="col-12">
+                            <div class="alert alert-info small mb-0"><i class="bi bi-key me-1"></i>El sistema generará una contraseña temporal y se la mostrará al guardar. El usuario deberá cambiarla en su primer ingreso.</div>
+                        </div>
+                        {% else %}
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Contraseña</label>
+                            <input type="password" name="password1" class="form-control" required>
+                            <small class="text-muted">Mínimo 8 caracteres, con mayúscula, minúscula, número y símbolo especial.</small>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Confirmar Contraseña</label>
+                            <input type="password" name="password2" class="form-control" required>
+                        </div>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="modal-footer bg-light">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-muni"><i class="bi bi-check-lg me-1"></i>Guardar Usuario</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    // El selector de delegación de la barra recarga la página: el campo oculto "pestana" de ese formulario
+    // guarda la sección abierta (y Metas o Periodos), para volver a la misma después de filtrar.
+    (function () {
+        var campo = document.getElementById('navPestana');
+        if (!campo) { return; }
+        var actual = '{{ pestana|escapejs }}';
+        if (actual) { campo.value = actual; campo.disabled = false; }
+        [['goals-tab', 'metas'], ['periods-tab', 'periodos']].forEach(function (par) {
+            var boton = document.getElementById(par[0]);
+            if (boton) { boton.addEventListener('shown.bs.tab', function () { campo.value = par[1]; campo.disabled = false; }); }
+        });
+    })();
+
+    // En el modal: el territorio solo aplica a Funcionarios y debe ser de la delegación elegida
+    (function () {
+        var rol = document.getElementById('crear_rol');
+        var delegacion = document.getElementById('crear_delegacion');
+        var territorio = document.getElementById('crear_territorio');
+        var bloque = document.getElementById('bloque_territorio');
+        if (!rol || !territorio) { return; }
+        function actualizar() {
+            bloque.style.display = rol.value === 'Funcionario' ? '' : 'none';
+            var codigo = delegacion ? delegacion.value : '';
+            Array.prototype.forEach.call(territorio.options, function (opcion) {
+                if (!opcion.value) { return; }
+                opcion.hidden = opcion.dataset.delegacion !== codigo;
+            });
+            var elegida = territorio.options[territorio.selectedIndex];
+            if (elegida && elegida.hidden) { territorio.value = ''; }
+        }
+        rol.addEventListener('change', actualizar);
+        if (delegacion) { delegacion.addEventListener('change', actualizar); }
+        actualizar();
+    })();
+</script>
+{% endblock %}
