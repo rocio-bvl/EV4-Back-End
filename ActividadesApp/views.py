@@ -338,6 +338,44 @@ def actividad_crear_tubo(request):
     return registrar_actividad(request, tubo=True)
 
 
+def revisar_periodo(form, periodo):
+    """Reglas del periodo: sin periodo vigente abierto no se registra, y la fecha no puede ser anterior a su inicio.
+    Las usan el formulario web y la API (ApiApp)."""
+    datos = form.cleaned_data
+    if periodo is None or periodo.periodo_cerrado():
+        form.add_error(None, "No hay un periodo vigente abierto: no se pueden registrar actividades.")
+    elif datos['fecha_realizacion'] is not None and datos['fecha_realizacion'] < periodo.fecha_inicio:
+        form.add_error('fecha_realizacion', "La fecha es anterior al periodo vigente.")
+
+
+def crear_actividad(form, request, tubo, periodo):
+    """Crea la actividad con el ActividadForm ya validado y la deja en la auditoría. Si ya se realizó, guarda su
+    evidencia y pasa a validación. La usan la pantalla de registro y la API (ApiApp)."""
+    datos = form.cleaned_data
+    estado = form.estado_inicial()
+    actividad = Actividad.objects.create(
+        solicitud_problema=datos['solicitud_problema'].strip(),
+        accion=datos['accion'].strip(),
+        territorio=datos['territorio'],
+        depende_externos=tubo,
+        fecha_realizacion=datos['fecha_realizacion'],
+        estado=estado,
+        item=datos['item'],
+        periodo=periodo,
+        usuario=request.user,
+        encargado=datos['encargado'],
+        solicitud=datos['solicitud'],
+        solicitante=registrar_solicitante(form, request),
+        es_gestion=form.es_gestion(),
+    )
+    registrar_auditoria(request.user, 'CREACION', 'Actividad', actividad.pk, '', f"{actividad} [{actividad.estado}]")
+    if estado == 'EVIDENCIA_INGRESADA':
+        # Realizada: pasa a validación con la foto o sin ella
+        guardar_evidencia(actividad, request.user, datos['comentario'].strip(), datos['imagen'])
+        actividad.sincronizar_estado()
+    return actividad
+
+
 def registrar_actividad(request, tubo):
     if not request.user.is_authenticated:
         return redirect('users:login')
@@ -350,40 +388,16 @@ def registrar_actividad(request, tubo):
     if request.method == 'POST':
         form = ActividadForm(request.POST, request.FILES, usuario=request.user, tubo=tubo)
         if form.is_valid():
-            datos = form.cleaned_data
-            if periodo is None or periodo.periodo_cerrado():
-                form.add_error(None, "No hay un periodo vigente abierto: no se pueden registrar actividades.")
-            elif datos['fecha_realizacion'] is not None and datos['fecha_realizacion'] < periodo.fecha_inicio:
-                form.add_error('fecha_realizacion', "La fecha es anterior al periodo vigente.")
+            revisar_periodo(form, periodo)
         # add_error() deja el formulario inválido: el segundo is_valid() ya considera estas dos reglas
         if form.is_valid():
-            datos = form.cleaned_data
-            estado = form.estado_inicial()
-            actividad = Actividad.objects.create(
-                solicitud_problema=datos['solicitud_problema'].strip(),
-                accion=datos['accion'].strip(),
-                territorio=datos['territorio'],
-                depende_externos=tubo,
-                fecha_realizacion=datos['fecha_realizacion'],
-                estado=estado,
-                item=datos['item'],
-                periodo=periodo,
-                usuario=request.user,
-                encargado=datos['encargado'],
-                solicitud=datos['solicitud'],
-                solicitante=registrar_solicitante(form, request),
-                es_gestion=form.es_gestion(),
-            )
-            registrar_auditoria(request.user, 'CREACION', 'Actividad', actividad.pk, '', f"{actividad} [{actividad.estado}]")
+            actividad = crear_actividad(form, request, tubo, periodo)
             if form.solicitud_encontrada is not None:
                 messages.info(request, f"La persona atendida ya estaba en el Registro de Atenciones: la actividad quedó "
                                        f"vinculada a la solicitud {form.solicitud_encontrada.codigo()}.")
             avisar_tope(request, actividad)
 
-            if estado == 'EVIDENCIA_INGRESADA':
-                # Realizada: pasa a validación con la foto o sin ella
-                guardar_evidencia(actividad, request.user, datos['comentario'].strip(), datos['imagen'])
-                actividad.sincronizar_estado()
+            if form.estado_inicial() == 'EVIDENCIA_INGRESADA':
                 if actividad.es_gestion:
                     messages.success(request, f"Gestión {actividad.folio()} registrada. Las gestiones del Delegado no "
                                               "suman puntaje.")
@@ -424,6 +438,30 @@ def avisar_tope(request, actividad):
 # ---------------------------------------------------------------------------
 # Editar actividad
 # ---------------------------------------------------------------------------
+def guardar_edicion_actividad(form, actividad, request):
+    """Guarda el ActividadForm ya validado sobre una actividad existente y la deja en la auditoría. La usan la
+    pantalla de edición y la API (ApiApp)."""
+    datos = form.cleaned_data
+    antes = str(actividad)
+    actividad.solicitud_problema = datos['solicitud_problema'].strip()
+    actividad.accion = datos['accion'].strip()
+    actividad.item = datos['item']
+    actividad.territorio = datos['territorio']
+    actividad.fecha_realizacion = datos['fecha_realizacion']
+    actividad.encargado = datos['encargado']
+    actividad.solicitud = datos['solicitud']
+    actividad.solicitante = registrar_solicitante(form, request)
+    actividad.save()
+    # Fuera del Tubo, si queda con fecha de hoy o anterior y aún no se informaba realizada, pasa a validación
+    if (not actividad.depende_externos and actividad.evidencia_vigente() is None
+            and actividad.fecha_realizacion <= timezone.localdate()):
+        guardar_evidencia(actividad, request.user, datos['comentario'].strip(), datos['imagen'])
+    # El estado se recalcula según el Tubo, la fecha y la evidencia (EN_TUBO, PROGRAMADA, EVIDENCIA_INGRESADA...)
+    actividad.sincronizar_estado()
+    registrar_auditoria(request.user, 'MODIFICACION', 'Actividad', actividad.pk, antes, str(actividad))
+    return actividad
+
+
 @permiso_requerido('ActividadesApp.change_actividad', 'Editar Actividad')
 def actividad_editar(request, pk):
     if not request.user.is_authenticated:
@@ -451,33 +489,7 @@ def actividad_editar(request, pk):
         )
 
         if form.is_valid():
-            datos = form.cleaned_data
-            antes = str(actividad)
-
-            actividad.solicitud_problema = datos['solicitud_problema'].strip()
-            actividad.accion = datos['accion'].strip()
-            actividad.item = datos['item']
-            actividad.territorio = datos['territorio']
-            actividad.fecha_realizacion = datos['fecha_realizacion']
-            actividad.encargado = datos['encargado']
-            actividad.solicitud = datos['solicitud']
-            actividad.solicitante = registrar_solicitante(form, request)
-            actividad.save()
-            # Fuera del Tubo, si queda con fecha de hoy o anterior y aún no se informaba realizada, pasa a validación
-            if (not actividad.depende_externos and actividad.evidencia_vigente() is None
-                    and actividad.fecha_realizacion <= timezone.localdate()):
-                guardar_evidencia(actividad, request.user, datos['comentario'].strip(), datos['imagen'])
-            # El estado se recalcula según el Tubo, la fecha y la evidencia (EN_TUBO, PROGRAMADA, EVIDENCIA_INGRESADA...)
-            actividad.sincronizar_estado()
-
-            registrar_auditoria(
-                request.user,
-                'MODIFICACION',
-                'Actividad',
-                actividad.pk,
-                antes,
-                str(actividad)
-            )
+            guardar_edicion_actividad(form, actividad, request)
             messages.success(
                 request, 'Actividad actualizada correctamente.'
             )
@@ -1141,19 +1153,27 @@ def sugerir_solicitantes(request):
     return JsonResponse({'sugerencias': sugerencias})
 
 
+def guardar_atencion(form, request):
+    """Guarda el AtencionForm ya validado (nueva o modificada) con su solicitante y la deja en la auditoría.
+    La usan la pantalla de Gestión Social y la API (ApiApp)."""
+    nueva = form.instance.pk is None
+    antes = '' if nueva else str(AtencionSocial.objects.get(pk=form.instance.pk))
+    atencion = form.save(commit=False)
+    if nueva:
+        atencion.usuario = request.user  # queda registrada a nombre de quien inició sesión
+    atencion.solicitante = registrar_solicitante(form, request)
+    atencion.save()
+    registrar_auditoria(request.user, 'CREACION' if nueva else 'MODIFICACION', 'AtencionSocial', atencion.pk,
+                        antes, f"{atencion}")
+    return atencion
+
+
 def atencion_form(request, atencion=None):
     nueva = atencion is None
     if request.method == 'POST':
         form = AtencionForm(request.POST, instance=atencion)
         if form.is_valid():
-            antes = '' if nueva else f"{atencion}"
-            atencion = form.save(commit=False)
-            if nueva:
-                atencion.usuario = request.user  # queda registrada a nombre de quien inició sesión
-            atencion.solicitante = registrar_solicitante(form, request)
-            atencion.save()
-            registrar_auditoria(request.user, 'CREACION' if nueva else 'MODIFICACION', 'AtencionSocial', atencion.pk,
-                                antes, f"{atencion}")
+            atencion = guardar_atencion(form, request)
             messages.success(request, f"Atención {atencion.codigo()} {'registrada' if nueva else 'actualizada'}.")
             return redirect('actividades:gestion_social')
     else:

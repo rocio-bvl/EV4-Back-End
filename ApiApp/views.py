@@ -14,7 +14,7 @@ Reglas que comparten todas las vistas:
 - Datos sensibles: serializer_para() entrega todos los campos al Administrador y solo los públicos al resto.
 - Auditoría: cada creación, modificación y eliminación queda registrada, con canal API.
 """
-from django.db.models import ProtectedError
+from django.db.models import ProtectedError, Q
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiExample, OpenApiResponse, extend_schema, inline_serializer
 from rest_framework import serializers, status
@@ -22,13 +22,20 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
 
+from ActividadesApp.forms import ActividadForm, AtencionForm
+from ActividadesApp.models import Actividad, Territorio
+from ActividadesApp.views import (atenciones_visibles, crear_actividad, guardar_atencion, guardar_edicion_actividad,
+                                  puede_editar_atencion, puede_ver_atencion, revisar_periodo)
 from ApiApp.permisos import denegar, serializer_para, verificar_permiso
-from ApiApp.serializers import (AusenciaCompletaSerializer, AusenciaEntradaSerializer, AusenciaPublicaSerializer,
-                                DelegacionEntradaSerializer, DelegacionSerializer, UsuarioCompletoSerializer,
-                                UsuarioEntradaSerializer, UsuarioPublicoSerializer)
+from ApiApp.serializers import (ActividadCompletaSerializer, ActividadEntradaSerializer, ActividadPublicaSerializer,
+                                AtencionCompletaSerializer, AtencionEntradaSerializer, AtencionPublicaSerializer,
+                                AusenciaCompletaSerializer, AusenciaEntradaSerializer, AusenciaPublicaSerializer,
+                                DelegacionEntradaSerializer, DelegacionSerializer,
+                                TerritorioSerializer, UsuarioCompletoSerializer, UsuarioEntradaSerializer,
+                                UsuarioPublicoSerializer)
 from AuditoriaApp.registro import registrar_auditoria
 from IndicadoresApp.forms import AusenciaForm
-from IndicadoresApp.models import Ausencia
+from IndicadoresApp.models import Ausencia, periodo_vigente
 from IndicadoresApp.views import guardar_ausencia
 from UsuarioApp.forms import DelegacionForm, UsuarioCrearForm, UsuarioEditarForm
 from UsuarioApp.models import Delegacion, Usuario
@@ -284,6 +291,194 @@ def usuarios_detalle(request, pk):
 
 
 # ===========================================================================
+# MANTENEDOR 3: TERRITORIOS (ActividadesApp)
+# ===========================================================================
+def territorios_visibles(usuario):
+    """Admin y Coordinador ven todos; el resto, los de su delegación (los que ofrece el formulario de actividades)."""
+    territorios = Territorio.objects.select_related('delegacion').order_by('delegacion__nombre_visible', 'nombre')
+    if not usuario.tiene_rol(['Admin', 'Coordinador']):
+        territorios = territorios.filter(delegacion_id=usuario.delegacion_id)
+    return territorios
+
+
+def texto_territorio(territorio):
+    return f"{territorio.nombre} ({territorio.delegacion}, {territorio.estado})"
+
+
+@extend_schema(methods=['GET'], tags=['Territorios'], summary="Listar territorios",
+               description="Cualquier usuario autenticado: los necesita para registrar actividades. Admin y "
+                           "Coordinador ven todos; el resto, los de su delegación.",
+               responses={200: TerritorioSerializer(many=True), **RESPUESTAS_ERROR})
+@extend_schema(methods=['POST'], tags=['Territorios'], summary="Crear un territorio",
+               description="Permiso: ActividadesApp.add_territorio (Admin y Coordinador). El nombre no se repite "
+                           "dentro de una misma delegación.",
+               request=TerritorioSerializer, responses={201: TerritorioSerializer, **RESPUESTAS_ERROR},
+               examples=[OpenApiExample('Crear territorio', request_only=True,
+                                        value={'nombre': 'Villa El Indio', 'delegacion': 1, 'estado': 'ACTIVO'})])
+@api_view(['GET', 'POST'])
+def territorios_lista(request):
+    if request.method == 'GET':
+        serializer = TerritorioSerializer(territorios_visibles(request.user), many=True)
+        return Response(serializer.data)
+
+    # POST: aquí valida el serializer (en la web el territorio no tiene formulario propio)
+    denegado = verificar_permiso(request, 'ActividadesApp.add_territorio', 'Territorios')
+    if denegado:
+        return denegado
+    serializer = TerritorioSerializer(data=request.data)
+    if serializer.is_valid():
+        territorio = serializer.save()
+        registrar_auditoria(request.user, 'CREACION', 'Territorio', territorio.pk, '', texto_territorio(territorio))
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+    return Response({'error': "Los datos enviados no son válidos.", 'detalle': serializer.errors},
+                    status=status.HTTP_400_BAD_REQUEST)
+
+
+@extend_schema(methods=['GET'], tags=['Territorios'], summary="Ver un territorio",
+               responses={200: TerritorioSerializer, **RESPUESTAS_ERROR, **NO_EXISTE})
+@extend_schema(methods=['PUT'], tags=['Territorios'], summary="Modificar un territorio",
+               description="Permiso: ActividadesApp.change_territorio (Admin y Coordinador).",
+               request=TerritorioSerializer, responses={200: TerritorioSerializer, **RESPUESTAS_ERROR, **NO_EXISTE},
+               examples=[OpenApiExample('Modificar territorio', request_only=True,
+                                        value={'nombre': 'Sector Alto', 'delegacion': 1, 'estado': 'INACTIVO'})])
+@extend_schema(methods=['DELETE'], tags=['Territorios'], summary="Eliminar un territorio",
+               description="Permiso: ActividadesApp.delete_territorio. Si tiene actividades no se elimina (409): "
+                           "conviene dejarlo Inactivo.",
+               responses={200: MENSAJE, **RESPUESTAS_ERROR, **NO_EXISTE, **EN_USO})
+@api_view(['GET', 'PUT', 'DELETE'])
+def territorios_detalle(request, pk):
+    territorio = territorios_visibles(request.user).filter(pk=pk).first()
+    if territorio is None:
+        return no_existe('un territorio')
+
+    if request.method == 'GET':
+        return Response(TerritorioSerializer(territorio).data)
+
+    if request.method == 'PUT':
+        denegado = verificar_permiso(request, 'ActividadesApp.change_territorio', 'Territorios')
+        if denegado:
+            return denegado
+        antes = texto_territorio(territorio)
+        serializer = TerritorioSerializer(territorio, data=request.data)
+        if serializer.is_valid():
+            territorio = serializer.save()
+            registrar_auditoria(request.user, 'MODIFICACION', 'Territorio', territorio.pk, antes,
+                                texto_territorio(territorio))
+            return Response(serializer.data)
+        return Response({'error': "Los datos enviados no son válidos.", 'detalle': serializer.errors},
+                        status=status.HTTP_400_BAD_REQUEST)
+
+    # DELETE
+    denegado = verificar_permiso(request, 'ActividadesApp.delete_territorio', 'Territorios')
+    if denegado:
+        return denegado
+    antes = texto_territorio(territorio)
+    try:
+        territorio.delete()
+    except ProtectedError:
+        return en_uso(f"El territorio {territorio.nombre} tiene actividades registradas. Márquelo como Inactivo.")
+    registrar_auditoria(request.user, 'ELIMINACION', 'Territorio', pk, antes, '')
+    return eliminado(f"Territorio {territorio.nombre} eliminado.")
+
+
+# ===========================================================================
+# MANTENEDOR 4: REGISTRO DE ATENCIONES / GESTIÓN SOCIAL (ActividadesApp)
+# ===========================================================================
+def atencion_visible(usuario, pk):
+    """La misma regla que la web: lista = atenciones_visibles() y detalle = puede_ver_atencion() (Admin y
+    Coordinador, todas; Delegado, las de su delegación; Funcionario, las que registró)."""
+    atencion = atenciones_visibles(usuario, None).filter(pk=pk).first()
+    if atencion is None or not puede_ver_atencion(usuario, atencion):
+        return None
+    return atencion
+
+
+@extend_schema(methods=['GET'], tags=['Atenciones sociales'], summary="Listar atenciones sociales",
+               description="Permiso: ActividadesApp.view_atencionsocial (todos los perfiles). Admin y Coordinador ven "
+                           "todas; Delegado y Funcionario, las de su delegación. RUT y teléfono de la persona atendida: "
+                           "solo el Administrador.",
+               responses={200: AtencionCompletaSerializer(many=True), **RESPUESTAS_ERROR})
+@extend_schema(methods=['POST'], tags=['Atenciones sociales'], summary="Registrar una atención social",
+               description="Permiso: ActividadesApp.add_atencionsocial (Funcionario y Admin). Valida AtencionForm, el "
+                           "mismo de la web: persona atendida con RUT válido y teléfono, solicitud obligatoria y subtipo "
+                           "del tipo elegido. Queda registrada a nombre de quien la crea.",
+               request=AtencionEntradaSerializer, responses={201: AtencionCompletaSerializer, **RESPUESTAS_ERROR},
+               examples=[OpenApiExample('Registrar atención', request_only=True, value={
+                   'rut_solicitante': '12.312.312-3', 'nombre_solicitante': 'Juan Pérez',
+                   'telefono_solicitante': '9 1234 5678', 'agregar_solicitante': True, 'tipo_atencion': 7,
+                   'detalle_solicitud': 'Solicita ayuda social para reparar techumbre', 'requiere_visita': True})])
+@api_view(['GET', 'POST'])
+def atenciones_lista(request):
+    if request.method == 'GET':
+        denegado = verificar_permiso(request, 'ActividadesApp.view_atencionsocial', 'Atenciones sociales')
+        if denegado:
+            return denegado
+        clase = serializer_para(request.user, AtencionCompletaSerializer, AtencionPublicaSerializer)
+        atenciones = atenciones_visibles(request.user, None).prefetch_related('actividades')
+        return Response(clase(atenciones, many=True).data)
+
+    # POST
+    denegado = verificar_permiso(request, 'ActividadesApp.add_atencionsocial', 'Atenciones sociales')
+    if denegado:
+        return denegado
+    if not request.user.puede_registrar():
+        return denegar(request, 'Atenciones sociales', "Registran atenciones el Funcionario y el Administrador.")
+    form = AtencionForm(data=request.data)
+    if not form.is_valid():
+        return errores_formulario(form)
+    atencion = guardar_atencion(form, request)
+    clase = serializer_para(request.user, AtencionCompletaSerializer, AtencionPublicaSerializer)
+    return Response(clase(atencion).data, status=status.HTTP_201_CREATED)
+
+
+@extend_schema(methods=['GET'], tags=['Atenciones sociales'], summary="Ver una atención social",
+               responses={200: AtencionCompletaSerializer, **RESPUESTAS_ERROR, **NO_EXISTE})
+@extend_schema(methods=['PUT'], tags=['Atenciones sociales'], summary="Modificar una atención social",
+               description="La modifica quien la registró o el Administrador (como en la web).",
+               request=AtencionEntradaSerializer,
+               responses={200: AtencionCompletaSerializer, **RESPUESTAS_ERROR, **NO_EXISTE})
+@extend_schema(methods=['DELETE'], tags=['Atenciones sociales'], summary="Eliminar una atención social",
+               description="Solo el Administrador. Las actividades vinculadas se conservan, sin solicitud.",
+               responses={200: MENSAJE, **RESPUESTAS_ERROR, **NO_EXISTE})
+@api_view(['GET', 'PUT', 'DELETE'])
+def atenciones_detalle(request, pk):
+    denegado = verificar_permiso(request, 'ActividadesApp.view_atencionsocial', 'Atenciones sociales')
+    if denegado:
+        return denegado
+    atencion = atencion_visible(request.user, pk)
+    if atencion is None:
+        return no_existe('una atención social')
+    clase = serializer_para(request.user, AtencionCompletaSerializer, AtencionPublicaSerializer)
+
+    if request.method == 'GET':
+        return Response(clase(atencion).data)
+
+    if request.method == 'PUT':
+        # La web pide add_atencionsocial para editar (atencion_editar); aquí, igual
+        denegado = verificar_permiso(request, 'ActividadesApp.add_atencionsocial', 'Atenciones sociales')
+        if denegado:
+            return denegado
+        if not puede_editar_atencion(request.user, atencion):
+            return denegar(request, 'Atenciones sociales', "La modifica quien la registró o el Administrador.")
+        form = AtencionForm(data=request.data, instance=atencion)
+        if not form.is_valid():
+            return errores_formulario(form)
+        atencion = guardar_atencion(form, request)
+        return Response(clase(atencion).data)
+
+    # DELETE
+    denegado = verificar_permiso(request, 'ActividadesApp.delete_atencionsocial', 'Atenciones sociales')
+    if denegado:
+        return denegado
+    if not request.user.es_administrador():
+        return denegar(request, 'Atenciones sociales', "Solo el Administrador elimina atenciones.")
+    descripcion = str(atencion)
+    atencion.delete()  # las actividades vinculadas quedan, sin solicitud (SET_NULL)
+    registrar_auditoria(request.user, 'ELIMINACION', 'AtencionSocial', pk, descripcion, '')
+    return eliminado(f"Atención {descripcion} eliminada.")
+
+
+# ===========================================================================
 # TRANSACCIÓN 1: AUSENCIAS (IndicadoresApp). Relaciona al funcionario, quien registra y el periodo: los días de
 # ausencia se descuentan de los días computables y la meta del funcionario se ajusta sola
 # ===========================================================================
@@ -368,6 +563,118 @@ def ausencias_detalle(request, pk):
     ausencia.delete()
     registrar_auditoria(request.user, 'ELIMINACION', 'Ausencia', pk, descripcion, '')
     return eliminado("Ausencia eliminada: las metas se recalcularon.")
+
+
+# ===========================================================================
+# TRANSACCIÓN 2: ACTIVIDADES (ActividadesApp). Relaciona a quien registra, el encargado, el territorio, el ítem de
+# gestión, la persona atendida (solicitante) y el periodo vigente
+# ===========================================================================
+def actividades_visibles(usuario):
+    """Igual que puede_ver_actividad() de la web: Admin y Coordinador ven todas; el resto, las de su delegación y
+    las que registró o tiene a cargo."""
+    actividades = Actividad.objects.select_related('item', 'territorio', 'usuario', 'encargado', 'solicitante')
+    if usuario.tiene_rol(['Admin', 'Coordinador']):
+        return actividades.order_by('-fecha')
+    filtro = Q(usuario=usuario) | Q(encargado=usuario)
+    if usuario.delegacion_id is not None:
+        filtro = filtro | Q(usuario__delegacion_id=usuario.delegacion_id)
+    return actividades.filter(filtro).order_by('-fecha')
+
+
+def es_verdadero(valor):
+    return valor is True or str(valor).lower() in ('true', '1', 'si', 'sí', 'on')
+
+
+@extend_schema(methods=['GET'], tags=['Actividades'], summary="Listar actividades",
+               description="Permiso: ActividadesApp.view_actividad (todos los perfiles, cada uno con el alcance de la "
+                           "web). RUT y teléfono de la persona atendida: solo el Administrador.",
+               responses={200: ActividadCompletaSerializer(many=True), **RESPUESTAS_ERROR})
+@extend_schema(methods=['POST'], tags=['Actividades'], summary="Registrar una actividad",
+               description="Permiso: ActividadesApp.add_actividad (Funcionario, Delegado y Admin). Aplica las mismas "
+                           "reglas que el formulario web: periodo vigente, máximo de 7 actividades por día, cierre "
+                           "semanal, persona atendida con RUT válido y teléfono. Con fecha de hoy o anterior queda "
+                           "realizada y pasa a validación; con fecha futura queda como compromiso; con tubo=true va al "
+                           "Tubo de Trabajo.",
+               request=ActividadEntradaSerializer, responses={201: ActividadCompletaSerializer, **RESPUESTAS_ERROR},
+               examples=[OpenApiExample('Compromiso para la próxima semana', request_only=True, value={
+                   'solicitud_problema': 'Vecinos solicitan poda de árboles en la plaza', 'accion': 'Coordinar poda con Aseo y Ornato',
+                   'item': 1, 'territorio': 1, 'fecha_realizacion': '2026-12-10', 'rut_solicitante': '12.312.312-3',
+                   'nombre_solicitante': 'Juan Pérez', 'telefono_solicitante': '9 1234 5678', 'agregar_solicitante': True})])
+@api_view(['GET', 'POST'])
+def actividades_lista(request):
+    if request.method == 'GET':
+        denegado = verificar_permiso(request, 'ActividadesApp.view_actividad', 'Actividades')
+        if denegado:
+            return denegado
+        clase = serializer_para(request.user, ActividadCompletaSerializer, ActividadPublicaSerializer)
+        return Response(clase(actividades_visibles(request.user), many=True).data)
+
+    # POST
+    denegado = verificar_permiso(request, 'ActividadesApp.add_actividad', 'Actividades')
+    if denegado:
+        return denegado
+    if not request.user.puede_agregar_actividad():
+        return denegar(request, 'Actividades')
+    tubo = es_verdadero(request.data.get('tubo', False))
+    periodo = periodo_vigente()
+    form = ActividadForm(data=request.data, usuario=request.user, tubo=tubo)
+    if form.is_valid():
+        revisar_periodo(form, periodo)
+    if not form.is_valid():
+        return errores_formulario(form)
+    actividad = crear_actividad(form, request, tubo, periodo)
+    clase = serializer_para(request.user, ActividadCompletaSerializer, ActividadPublicaSerializer)
+    respuesta = clase(actividad).data
+    if form.solicitud_encontrada is not None:
+        respuesta['aviso'] = (f"La persona atendida ya estaba en el Registro de Atenciones: la actividad quedó "
+                              f"vinculada a la solicitud {form.solicitud_encontrada.codigo()}.")
+    return Response(respuesta, status=status.HTTP_201_CREATED)
+
+
+@extend_schema(methods=['GET'], tags=['Actividades'], summary="Ver una actividad",
+               responses={200: ActividadCompletaSerializer, **RESPUESTAS_ERROR, **NO_EXISTE})
+@extend_schema(methods=['PUT'], tags=['Actividades'], summary="Modificar una actividad",
+               description="Solo el Administrador (como en la web), y nunca una actividad ya validada (409).",
+               request=ActividadEntradaSerializer,
+               responses={200: ActividadCompletaSerializer, **RESPUESTAS_ERROR, **NO_EXISTE, **EN_USO})
+@extend_schema(methods=['DELETE'], tags=['Actividades'], summary="Eliminar una actividad",
+               description="Solo el Administrador, y nunca una actividad ya validada (409).",
+               responses={200: MENSAJE, **RESPUESTAS_ERROR, **NO_EXISTE, **EN_USO})
+@api_view(['GET', 'PUT', 'DELETE'])
+def actividades_detalle(request, pk):
+    denegado = verificar_permiso(request, 'ActividadesApp.view_actividad', 'Actividades')
+    if denegado:
+        return denegado
+    actividad = actividades_visibles(request.user).filter(pk=pk).first()
+    if actividad is None:
+        return no_existe('una actividad')
+    clase = serializer_para(request.user, ActividadCompletaSerializer, ActividadPublicaSerializer)
+
+    if request.method == 'GET':
+        return Response(clase(actividad).data)
+
+    permiso = 'ActividadesApp.change_actividad' if request.method == 'PUT' else 'ActividadesApp.delete_actividad'
+    denegado = verificar_permiso(request, permiso, 'Actividades')
+    if denegado:
+        return denegado
+    if not request.user.es_administrador():
+        return denegar(request, 'Actividades', "Solo el Administrador modifica o elimina actividades.")
+    if actividad.completada():
+        return en_uso("Las actividades validadas no se pueden modificar ni eliminar.")
+
+    if request.method == 'PUT':
+        form = ActividadForm(data=request.data, usuario=request.user, actividad=actividad,
+                             tubo=actividad.depende_externos)
+        if not form.is_valid():
+            return errores_formulario(form)
+        actividad = guardar_edicion_actividad(form, actividad, request)
+        return Response(clase(actividad).data)
+
+    # DELETE
+    descripcion = str(actividad)
+    actividad.delete()
+    registrar_auditoria(request.user, 'ELIMINACION', 'Actividad', pk, descripcion, '')
+    return eliminado(f"Actividad {descripcion} eliminada.")
 
 
 # ===========================================================================

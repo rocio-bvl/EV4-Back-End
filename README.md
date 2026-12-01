@@ -84,7 +84,10 @@ python manage.py crear_grupos     (agrega los permisos nuevos del Administrador)
 | `/api/swagger/` y `/api/redoc/` | Documentación. En Swagger, **Authorize** recibe el token `access` |
 | `/api/delegaciones_lista/`, `/api/delegaciones_detalle/<id>/` | Mantenedor de delegaciones |
 | `/api/usuarios_lista/`, `/api/usuarios_detalle/<id>/` | Mantenedor de usuarios y funcionarios |
+| `/api/territorios_lista/`, `/api/territorios_detalle/<id>/` | Mantenedor de territorios |
+| `/api/atenciones_lista/`, `/api/atenciones_detalle/<id>/` | Mantenedor del Registro de Atenciones (Gestión Social) |
 | `/api/ausencias_lista/`, `/api/ausencias_detalle/<id>/` | Transacción de ausencias |
+| `/api/actividades_lista/`, `/api/actividades_detalle/<id>/` | Transacción de actividades |
 | `/api/tokens_lista/` | Tokens emitidos (solo el Administrador) |
 
 Las rutas `_lista` aceptan GET y POST; las rutas `_detalle` aceptan GET, PUT y DELETE. Sin token ni sesión responden 401; sin permiso, 403. El Administrador recibe todos los campos; los demás perfiles, solo los públicos (sin RUT, correo, teléfono ni observaciones). Con la sesión del SGR iniciada, las rutas se pueden abrir directamente en el navegador (API navegable de DRF).

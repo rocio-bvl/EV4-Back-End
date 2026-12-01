@@ -24,9 +24,16 @@ urlpatterns = [
     path('api/delegaciones_detalle/<int:pk>/', api_vistas.delegaciones_detalle, name='delegaciones_detalle'),
     path('api/usuarios_lista/', api_vistas.usuarios_lista, name='usuarios_lista'),
     path('api/usuarios_detalle/<int:pk>/', api_vistas.usuarios_detalle, name='usuarios_detalle'),
-    # Transacción
+    # Mantenedores de ActividadesApp
+    path('api/territorios_lista/', api_vistas.territorios_lista, name='territorios_lista'),
+    path('api/territorios_detalle/<int:pk>/', api_vistas.territorios_detalle, name='territorios_detalle'),
+    path('api/atenciones_lista/', api_vistas.atenciones_lista, name='atenciones_lista'),
+    path('api/atenciones_detalle/<int:pk>/', api_vistas.atenciones_detalle, name='atenciones_detalle'),
+    # Transacciones
     path('api/ausencias_lista/', api_vistas.ausencias_lista, name='ausencias_lista'),
     path('api/ausencias_detalle/<int:pk>/', api_vistas.ausencias_detalle, name='ausencias_detalle'),
+    path('api/actividades_lista/', api_vistas.actividades_lista, name='actividades_lista'),
+    path('api/actividades_detalle/<int:pk>/', api_vistas.actividades_detalle, name='actividades_detalle'),
     # Tokens emitidos (solo el Administrador)
     path('api/tokens_lista/', api_vistas.tokens_lista, name='tokens_lista'),
 

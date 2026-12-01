@@ -7,10 +7,11 @@ from django.test import override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient
 
+from ActividadesApp.models import Actividad, AtencionSocial, Evidencia, Territorio
 from ActividadesApp.tests import BaseActividades
 from AuditoriaApp.models import Auditoria
 from IndicadoresApp.models import Ausencia
-from UsuarioApp.models import Delegacion, Usuario
+from UsuarioApp.models import Catalogo, Delegacion, Usuario
 from UsuarioApp.tests import CLAVE
 
 
@@ -73,7 +74,8 @@ class TokenJWTTest(BaseApi):
         self.assertEqual(self.token('55555555-5').status_code, 401)
 
     def test_sin_token_responde_401_en_json(self):
-        for nombre in ['delegaciones_lista', 'usuarios_lista', 'ausencias_lista', 'tokens_lista']:
+        for nombre in ['delegaciones_lista', 'usuarios_lista', 'territorios_lista', 'atenciones_lista',
+                       'ausencias_lista', 'actividades_lista', 'tokens_lista']:
             respuesta = self.get(nombre)
             self.assertEqual(respuesta.status_code, 401, nombre)
             self.assertIn('Debe autenticarse', respuesta.json()['error'])
@@ -106,7 +108,7 @@ class TokenJWTTest(BaseApi):
         Usuario.objects.filter(username='55555555-5').update(debe_cambiar_clave=True)
         self.assertEqual(self.token('55555555-5').status_code, 403)
         self.api.force_authenticate(Usuario.objects.get(username='55555555-5'))
-        respuesta = self.get('delegaciones_lista')
+        respuesta = self.get('actividades_lista')
         self.assertEqual(respuesta.status_code, 403)
         self.assertIn('contraseña temporal', respuesta.json()['error'])
 
@@ -299,6 +301,123 @@ class UsuariosApiTest(BaseApi):
 
 
 # ---------------------------------------------------------------------------
+# Mantenedor 3: Territorios
+# ---------------------------------------------------------------------------
+class TerritoriosApiTest(BaseApi):
+    def test_funcionario_ve_los_territorios_de_su_delegacion(self):
+        self.como('55555555-5')
+        nombres = {fila['nombre'] for fila in self.get('territorios_lista').json()}
+        self.assertEqual(nombres, {'Sector Alto', 'Sector Bajo'})
+        self.assertEqual(self.get('territorios_detalle', self.territorio_rural.pk).status_code, 404)
+
+    def test_coordinador_crea_y_no_se_repite_en_la_delegacion(self):
+        self.como('22222222-2')
+        datos = {'nombre': 'Villa El Indio', 'delegacion': self.datos['delegacion'].pk, 'estado': 'ACTIVO'}
+        self.assertEqual(self.enviar('post', 'territorios_lista', datos).status_code, 201)
+        repetido = self.enviar('post', 'territorios_lista', datos)
+        self.assertEqual(repetido.status_code, 400)
+        self.assertIn('nombre', repetido.json()['detalle'])
+
+    def test_modificar(self):
+        self.como('11111111-1')
+        respuesta = self.enviar('put', 'territorios_detalle', {'nombre': 'Sector Alto', 'delegacion': self.datos['delegacion'].pk,
+                                                               'estado': 'INACTIVO'}, self.territorio.pk)
+        self.assertEqual(respuesta.status_code, 200)
+        self.territorio.refresh_from_db()
+        self.assertEqual(self.territorio.estado, 'INACTIVO')
+
+    def test_funcionario_no_crea(self):
+        self.como('55555555-5')
+        self.assertEqual(self.enviar('post', 'territorios_lista', {'nombre': 'X', 'delegacion': 1, 'estado': 'ACTIVO'}).status_code, 403)
+
+    def test_con_actividades_no_se_elimina_409_y_sin_ellas_si(self):
+        self.crear(territorio=self.territorio)
+        self.como('11111111-1')
+        self.assertEqual(self.enviar('delete', 'territorios_detalle', pk=self.territorio.pk).status_code, 409)
+        self.assertEqual(self.enviar('delete', 'territorios_detalle', pk=self.territorio_bajo.pk).status_code, 200)
+        self.assertFalse(Territorio.objects.filter(pk=self.territorio_bajo.pk).exists())
+
+
+# ---------------------------------------------------------------------------
+# Mantenedor 4: Registro de Atenciones (Gestión Social)
+# ---------------------------------------------------------------------------
+class AtencionesApiTest(BaseApi):
+    def setUp(self):
+        super().setUp()
+        self.tipo = Catalogo.objects.create(tipo='TIPO_ATENCION', nombre='Ayuda social')
+        self.otro_tipo = Catalogo.objects.create(tipo='TIPO_ATENCION', nombre='Orientación social')
+        self.subtipo = Catalogo.objects.create(tipo='SUBTIPO_ATENCION', nombre='Canasta familiar', padre=self.tipo)
+
+    def campos(self, **extra):
+        datos = {'rut_solicitante': '12.312.312-3', 'nombre_solicitante': 'Juan Pérez', 'telefono_solicitante': '912345678',
+                 'agregar_solicitante': True, 'tipo_atencion': self.tipo.pk, 'detalle_solicitud': 'Reparar techumbre',
+                 'requiere_visita': True}
+        datos.update(extra)
+        return datos
+
+    def test_funcionario_registra_y_queda_a_su_nombre(self):
+        self.como('55555555-5')
+        respuesta = self.enviar('post', 'atenciones_lista', self.campos())
+        self.assertEqual(respuesta.status_code, 201, respuesta.json())
+        atencion = AtencionSocial.objects.get()
+        self.assertEqual((atencion.usuario, atencion.solicitante.rut), (self.func, '12312312-3'))
+        self.assertEqual(respuesta.json()['solicitante'], 'Juan Pérez')  # sin RUT ni teléfono para el Funcionario
+        self.assertEqual(respuesta.json()['estado'], 'PENDIENTE')
+        self.assertTrue(Auditoria.objects.filter(entidad='AtencionSocial', evento='CREACION', canal='API').exists())
+
+    def test_subtipo_de_otro_tipo_400(self):
+        self.como('55555555-5')
+        respuesta = self.enviar('post', 'atenciones_lista', self.campos(tipo_atencion=self.otro_tipo.pk, subtipo_atencion=self.subtipo.pk))
+        self.assertEqual(respuesta.status_code, 400)
+        self.assertIn('subtipo_atencion', respuesta.json()['detalle'])
+
+    def test_sin_detalle_400(self):
+        self.como('55555555-5')
+        respuesta = self.enviar('post', 'atenciones_lista', self.campos(detalle_solicitud=''))
+        self.assertEqual(respuesta.status_code, 400)
+        self.assertIn('detalle_solicitud', respuesta.json()['detalle'])
+
+    def test_delegado_y_coordinador_no_registran(self):
+        for rut in ['33333333-3', '22222222-2']:
+            self.como(rut)
+            self.assertEqual(self.enviar('post', 'atenciones_lista', self.campos()).status_code, 403, rut)
+
+    def test_administrador_ve_rut_y_telefono(self):
+        self.como('55555555-5')
+        pk = self.enviar('post', 'atenciones_lista', self.campos()).json()['id']
+        self.como('11111111-1')
+        self.assertEqual(self.get('atenciones_detalle', pk).json()['solicitante']['rut'], '12312312-3')
+
+    def test_otro_funcionario_no_ve_ni_modifica_la_atencion_ajena(self):
+        self.como('55555555-5')
+        pk = self.enviar('post', 'atenciones_lista', self.campos()).json()['id']
+        self.como('77777777-7')  # misma delegación, pero no la registró
+        self.assertEqual(self.get('atenciones_detalle', pk).status_code, 404)
+        self.como('33333333-3')  # el Delegado la ve, pero no la modifica
+        self.assertEqual(self.get('atenciones_detalle', pk).status_code, 200)
+        self.assertEqual(self.enviar('put', 'atenciones_detalle', self.campos(), pk).status_code, 403)
+
+    def test_quien_la_registro_la_modifica(self):
+        self.como('55555555-5')
+        pk = self.enviar('post', 'atenciones_lista', self.campos()).json()['id']
+        respuesta = self.enviar('put', 'atenciones_detalle', self.campos(accion_pendiente='Visita el lunes'), pk)
+        self.assertEqual(respuesta.status_code, 200, respuesta.json())
+        atencion = AtencionSocial.objects.get(pk=pk)
+        self.assertEqual((atencion.accion_pendiente, atencion.usuario), ('Visita el lunes', self.func))
+
+    def test_solo_el_administrador_elimina_y_las_actividades_quedan(self):
+        self.como('55555555-5')
+        pk = self.enviar('post', 'atenciones_lista', self.campos()).json()['id']
+        actividad = self.crear(usuario=self.func)
+        Actividad.objects.filter(pk=actividad.pk).update(solicitud_id=pk)
+        self.assertEqual(self.enviar('delete', 'atenciones_detalle', pk=pk).status_code, 403)
+        self.como('11111111-1')
+        self.assertEqual(self.enviar('delete', 'atenciones_detalle', pk=pk).status_code, 200)
+        actividad.refresh_from_db()
+        self.assertIsNone(actividad.solicitud)
+
+
+# ---------------------------------------------------------------------------
 # Transacción 1: Ausencias
 # ---------------------------------------------------------------------------
 class AusenciasApiTest(BaseApi):
@@ -351,3 +470,89 @@ class AusenciasApiTest(BaseApi):
     def test_funcionario_no_gestiona_ausencias(self):
         self.como('55555555-5')
         self.assertEqual(self.get('ausencias_lista').status_code, 403)
+
+
+# ---------------------------------------------------------------------------
+# Transacción 2: Actividades
+# ---------------------------------------------------------------------------
+class ActividadesApiTest(BaseApi):
+    def campos(self, **extra):
+        datos = {'solicitud_problema': 'Vecinos piden poda', 'accion': 'Coordinar poda', 'item': 1,
+                 'territorio': self.territorio.pk, 'fecha_realizacion': (self.hoy + timedelta(days=3)).isoformat(),
+                 'rut_solicitante': '12.312.312-3', 'nombre_solicitante': 'Juan Pérez',
+                 'telefono_solicitante': '912345678', 'agregar_solicitante': True}
+        datos.update(extra)
+        return datos
+
+    def test_funcionario_registra_un_compromiso(self):
+        self.como('55555555-5')
+        respuesta = self.enviar('post', 'actividades_lista', self.campos())
+        self.assertEqual(respuesta.status_code, 201, respuesta.json())
+        actividad = Actividad.objects.get()
+        self.assertEqual((actividad.estado, actividad.usuario), ('PROGRAMADA', self.func))
+        self.assertEqual(actividad.solicitante.rut, '12312312-3')
+        self.assertTrue(Auditoria.objects.filter(entidad='Actividad', evento='CREACION', canal='API').exists())
+
+    def test_realizada_hoy_pasa_a_validacion(self):
+        self.como('55555555-5')
+        self.enviar('post', 'actividades_lista', self.campos(fecha_realizacion=self.hoy.isoformat()))
+        actividad = Actividad.objects.get()
+        self.assertEqual(actividad.estado, 'EVIDENCIA_INGRESADA')
+        self.assertTrue(Evidencia.objects.filter(actividad=actividad).exists())
+
+    def test_con_tubo_queda_en_el_tubo_de_trabajo(self):
+        self.como('55555555-5')
+        self.enviar('post', 'actividades_lista', self.campos(tubo=True, fecha_realizacion=None))
+        self.assertEqual(Actividad.objects.get().estado, 'EN_TUBO')
+
+    def test_sin_rut_del_solicitante_400(self):
+        self.como('55555555-5')
+        respuesta = self.enviar('post', 'actividades_lista', self.campos(rut_solicitante=''))
+        self.assertEqual(respuesta.status_code, 400)
+        self.assertIn('rut_solicitante', respuesta.json()['detalle'])
+
+    def test_aplica_el_maximo_diario_igual_que_la_web(self):
+        self.como('55555555-5')
+        for _ in range(7):
+            self.assertEqual(self.enviar('post', 'actividades_lista', self.campos()).status_code, 201)
+        respuesta = self.enviar('post', 'actividades_lista', self.campos())
+        self.assertEqual(respuesta.status_code, 400)
+        self.assertIn('máximo diario', str(respuesta.json()['detalle']['general']))
+
+    def test_coordinador_no_registra(self):
+        self.como('22222222-2')
+        self.assertEqual(self.enviar('post', 'actividades_lista', self.campos()).status_code, 403)
+
+    def test_rut_y_telefono_del_atendido_solo_para_el_administrador(self):
+        self.como('55555555-5')
+        pk = self.enviar('post', 'actividades_lista', self.campos()).json()['id']
+        self.assertEqual(self.get('actividades_detalle', pk).json()['solicitante'], 'Juan Pérez')
+        self.como('11111111-1')
+        self.assertEqual(self.get('actividades_detalle', pk).json()['solicitante']['rut'], '12312312-3')
+
+    def test_cada_perfil_ve_lo_de_su_delegacion(self):
+        propia = self.crear(usuario=self.func)
+        ajena = self.crear(usuario=self.otro, territorio=self.territorio_rural)
+        self.como('77777777-7')  # compañero de la misma delegación
+        ids = {fila['id'] for fila in self.get('actividades_lista').json()}
+        self.assertEqual(ids, {propia.pk})
+        self.assertEqual(self.get('actividades_detalle', ajena.pk).status_code, 404)
+
+    def test_solo_el_administrador_modifica(self):
+        actividad = self.crear(usuario=self.func)
+        self.como('55555555-5')
+        self.assertEqual(self.enviar('put', 'actividades_detalle', self.campos(), actividad.pk).status_code, 403)
+        self.como('11111111-1')
+        respuesta = self.enviar('put', 'actividades_detalle', self.campos(accion='Poda coordinada'), actividad.pk)
+        self.assertEqual(respuesta.status_code, 200, respuesta.json())
+        actividad.refresh_from_db()
+        self.assertEqual(actividad.accion, 'Poda coordinada')
+
+    def test_validada_no_se_elimina_409_pendiente_si(self):
+        validada, _ = self.con_evidencia(usuario=self.func)
+        Actividad.objects.filter(pk=validada.pk).update(estado='VALIDADA')
+        pendiente = self.crear(usuario=self.func)
+        self.como('11111111-1')
+        self.assertEqual(self.enviar('delete', 'actividades_detalle', pk=validada.pk).status_code, 409)
+        self.assertEqual(self.enviar('delete', 'actividades_detalle', pk=pendiente.pk).status_code, 200)
+        self.assertTrue(Auditoria.objects.filter(entidad='Actividad', evento='ELIMINACION', canal='API').exists())
