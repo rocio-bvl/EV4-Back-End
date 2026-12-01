@@ -25,4 +25,4 @@ class Command(BaseCommand):
             self.stdout.write(f"{nombre_grupo}: {len(encontrados)} permisos")
         for usuario in Usuario.objects.all():
             usuario.sincronizar_grupo()
-        self.stdout.write(self.style.SUCCESS("Grupos listos"))
+        self.stdout.write(self.style.SUCCESS("Grupos listos"))
