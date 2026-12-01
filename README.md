@@ -17,8 +17,8 @@ Todas las operaciones se hacen desde pantallas propias del sistema. Django Admin
 1. Clonar el repositorio y crear el entorno virtual:
 
    ```
-   git clone https://github.com/rocio-bvl/Back-End-2026.git
-   cd Back-End-2026
+   git clone https://github.com/rocio-bvl/EV4-Back-End.git
+   cd EV4-Back-End
    python -m venv venv
    venv\Scripts\activate          (Windows)
    source venv/bin/activate       (Linux o Mac)

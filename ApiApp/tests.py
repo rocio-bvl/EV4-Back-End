@@ -1,5 +1,5 @@
 """Pruebas de la API RESTful (Evaluación Sumativa 4): JWT, permisos por perfil, datos sensibles, respuestas JSON,
-Delegaciones, Usuarios y Ausencias. Se ejecutan con: python manage.py test ApiApp"""
+los cuatro mantenedores y las dos transacciones. Se ejecutan con: python manage.py test ApiApp"""
 from datetime import timedelta
 
 from django.core.cache import cache
