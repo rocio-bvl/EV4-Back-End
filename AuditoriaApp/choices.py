@@ -12,5 +12,6 @@ eventos = (
 canales = (
     ('SGR', 'Sistema SGR'),
     ('ADMIN', 'Django Admin'),
+    ('API', 'API RESTful'),
     ('EXTERNO', 'Externo'),
 )

@@ -37,6 +37,11 @@ INSTALLED_APPS = [
     'IndicadoresApp',
     'ActividadesApp',
     'AuditoriaApp',
+    # API RESTful (Evaluación Sumativa 4)
+    'ApiApp',
+    'rest_framework',
+    'rest_framework_simplejwt.token_blacklist',  # guarda los tokens emitidos: permite listarlos y revocarlos
+    'drf_spectacular',
 ]
 
 MIDDLEWARE = [
@@ -217,3 +222,76 @@ MAX_IMAGEN_EVIDENCIA = 5 * 1024 * 1024
 
 # messages.error se muestra con la clase de Bootstrap "alert-danger"
 MESSAGE_TAGS = {message_constants.ERROR: 'danger'}
+
+
+# ---------------------------------------------------------------------------
+# API RESTful: Django REST Framework, JWT (SimpleJWT) y Swagger (drf-spectacular)
+# ---------------------------------------------------------------------------
+from datetime import timedelta  # noqa: E402
+
+REST_FRAMEWORK = {
+    # Swagger/OpenAPI se arma solo a partir de las vistas y los serializers
+    'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
+    # Cómo se identifica quien llama a la API:
+    # 1. Token JWT en el encabezado Authorization: Bearer <access> (Swagger, Postman, otras aplicaciones).
+    # 2. La sesión del SGR: quien ya inició sesión en la web puede abrir la API en el navegador.
+    'DEFAULT_AUTHENTICATION_CLASSES': (
+        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'rest_framework.authentication.SessionAuthentication',
+    ),
+    # Por defecto TODO endpoint exige estar autenticado (401 si no) y tener la contraseña temporal ya cambiada
+    'DEFAULT_PERMISSION_CLASSES': (
+        'rest_framework.permissions.IsAuthenticated',
+        'ApiApp.permisos.ClaveAlDia',
+    ),
+    # Respuestas en JSON; en el navegador, además, la API navegable de DRF
+    'DEFAULT_RENDERER_CLASSES': (
+        'rest_framework.renderers.JSONRenderer',
+        'rest_framework.renderers.BrowsableAPIRenderer',
+    ),
+    # Errores en JSON y en español, sin detalles técnicos (ApiApp/excepciones.py)
+    'EXCEPTION_HANDLER': 'ApiApp.excepciones.manejar_excepcion',
+    # Límite de solicitudes para obtener tokens (además del bloqueo de 5 intentos por RUT)
+    'DEFAULT_THROTTLE_CLASSES': ('rest_framework.throttling.ScopedRateThrottle',),
+    'DEFAULT_THROTTLE_RATES': {'token': '20/minute'},
+}
+
+SIMPLE_JWT = {
+    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=30),   # corto: si alguien lo roba, sirve poco tiempo
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=1),      # una jornada; después se vuelve a pedir con RUT y contraseña
+    'ROTATE_REFRESH_TOKENS': True,                    # cada renovación entrega un refresh nuevo...
+    'BLACKLIST_AFTER_ROTATION': True,                 # ...y el anterior queda revocado (no se puede reutilizar)
+    'UPDATE_LAST_LOGIN': True,                        # igual que el login web: reinicia el conteo de intentos fallidos
+    'AUTH_HEADER_TYPES': ('Bearer',),
+    'ALGORITHM': 'HS256',                             # firmado con SECRET_KEY, que está en el .env
+}
+
+SPECTACULAR_SETTINGS = {
+    'TITLE': 'API SGR - Sistema de Gestión de Resultados',
+    'DESCRIPTION': """API RESTful del Sistema de Gestión de Resultados de la Ilustre Municipalidad de La Serena.
+
+**Cómo probarla**
+1. POST /api/token/ con RUT (username) y contraseña: copie el valor de "access".
+2. Presione **Authorize**, pegue el token y confirme.
+3. Ejecute cualquier endpoint con "Try it out".
+
+El Administrador recibe todos los campos; los demás perfiles, solo los públicos.""",
+    'VERSION': '1.0.0',
+    'CONTACT': {'name': 'Equipo SGR (INACAP La Serena)'},
+    'SERVE_INCLUDE_SCHEMA': False,
+    # Swagger y ReDoc se pueden abrir sin sesión: solo muestran la documentación, no datos
+    'SECURITY': [{'BearerAuth': []}],
+    'AUTHENTICATION_WHITELIST': [],  # en Authorize aparece solo BearerAuth (el token), como en la guía del curso
+    # La guía del curso usa la clave 'COMPONENTS', pero drf-spectacular lee 'APPEND_COMPONENTS': con la otra el
+    # esquema BearerAuth no se agrega y Swagger no muestra el botón Authorize
+    'APPEND_COMPONENTS': {
+        'securitySchemes': {
+            'BearerAuth': {'type': 'http', 'scheme': 'bearer', 'bearerFormat': 'JWT'},
+        },
+    },
+    'SWAGGER_UI_SETTINGS': {'persistAuthorization': True},
+    'ENUM_NAME_OVERRIDES': {
+        'EstadoRegistroEnum': 'UsuarioApp.choices.estados_registro',
+        'EstadoActividadEnum': 'ActividadesApp.choices.estados_actividad',
+    },
+}

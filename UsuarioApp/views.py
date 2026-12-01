@@ -302,26 +302,18 @@ def seccion_administracion(pestana, usuario):
         return pestana
     return 'inicio'
 
-@permiso_requerido('UsuarioApp.add_usuario', 'Crear Usuario')
-def usuario_crear(request):
-    if request.method != 'POST':
-        return redirect(reverse('users:administracion') + '?pestana=usuarios')
-
-    form = UsuarioCrearForm(request.POST, roles_permitidos=request.user.roles_asignables())
-    if not form.is_valid():
-        for campo, errores in form.errors.items():
-            for error in errores:
-                messages.error(request, f"{form.fields[campo].label if campo in form.fields else 'Error'}: {error}")
-        return redirect(reverse('users:administracion') + '?pestana=usuarios')
-
-    datos = form.cleaned_data
+def crear_usuario(datos, creado_por):
+    """Crea el usuario con los datos ya validados por UsuarioCrearForm. La usan la pantalla de Administración y la
+    API (ApiApp), así las dos aplican las mismas reglas. Devuelve (usuario, contraseña temporal o None, cargo escrito
+    que no existe o None)."""
     cargo = None
+    cargo_no_encontrado = None
     if datos['cargo']:
         cargo = Cargo.objects.filter(codigo__iexact=datos['cargo']).first()
         if cargo is None:
             cargo = Cargo.objects.filter(nombre__iexact=datos['cargo']).first()
         if cargo is None:
-            messages.warning(request, f"No existe el cargo '{datos['cargo']}'. El usuario quedó sin cargo; asígnelo con el botón de edición.")
+            cargo_no_encontrado = datos['cargo']
 
     usuario = Usuario(
         username=datos['rut'],
@@ -334,9 +326,9 @@ def usuario_crear(request):
         # 'GENERAL' o vacío no existe como fila: el usuario queda sin delegación (Admin, Coordinador)
         delegacion=Delegacion.objects.filter(nombre=datos.get('delegacion') or '').first(),
     )
-    if request.user.es_delegado():
+    if creado_por.es_delegado():
         # El Delegado crea Funcionarios solo para su delegación, elija lo que elija en el formulario
-        usuario.delegacion_id = request.user.delegacion_id
+        usuario.delegacion_id = creado_por.delegacion_id
         if usuario.territorio is not None and usuario.territorio.delegacion_id != usuario.delegacion_id:
             usuario.territorio = None
     clave_temporal = None
@@ -348,15 +340,70 @@ def usuario_crear(request):
     else:
         usuario.set_password(datos['password1'])
     usuario.save()
-    asignar_rol(usuario, datos['rol'], request.user)
+    asignar_rol(usuario, datos['rol'], creado_por)
+    registrar_auditoria(creado_por, 'CREACION', 'Usuario', usuario.pk, '', resumen_usuario(usuario))
+    return usuario, clave_temporal, cargo_no_encontrado
 
-    registrar_auditoria(request.user, 'CREACION', 'Usuario', usuario.pk, '', resumen_usuario(usuario))
+
+@permiso_requerido('UsuarioApp.add_usuario', 'Crear Usuario')
+def usuario_crear(request):
+    if request.method != 'POST':
+        return redirect(reverse('users:administracion') + '?pestana=usuarios')
+
+    form = UsuarioCrearForm(request.POST, roles_permitidos=request.user.roles_asignables())
+    if not form.is_valid():
+        for campo, errores in form.errors.items():
+            for error in errores:
+                messages.error(request, f"{form.fields[campo].label if campo in form.fields else 'Error'}: {error}")
+        return redirect(reverse('users:administracion') + '?pestana=usuarios')
+
+    usuario, clave_temporal, cargo_no_encontrado = crear_usuario(form.cleaned_data, request.user)
+    if cargo_no_encontrado:
+        messages.warning(request, f"No existe el cargo '{cargo_no_encontrado}'. El usuario quedó sin cargo; asígnelo con el botón de edición.")
+
     messages.success(request, f"Usuario {usuario.get_full_name()} creado correctamente.")
     if clave_temporal:
         # Se muestra una sola vez: no queda guardada en texto plano en ninguna parte
         messages.info(request, f"Contraseña temporal de {usuario.get_full_name()}: {clave_temporal}. Entréguela "
                                "al usuario: deberá cambiarla en su primer ingreso. No se volverá a mostrar.")
     return redirect(reverse('users:administracion') + '?pestana=usuarios')
+
+def rol_para_editar(usuario):
+    """Rol con que parte el formulario de edición (un superusuario sin rol se muestra como Admin)."""
+    rol_actual = usuario.rol()
+    if usuario.is_superuser and rol_actual == '':
+        rol_actual = 'Admin'
+    return rol_actual
+
+
+def roles_para_editar(editor, rol_actual):
+    """Roles del selector. Si el Coordinador se edita a sí mismo, su rol actual se muestra (no lo puede cambiar)."""
+    roles_permitidos = editor.roles_asignables()
+    if rol_actual and rol_actual not in [codigo for codigo, nombre in roles_permitidos]:
+        roles_permitidos = roles_permitidos + [(rol_actual, rol_actual)]
+    return roles_permitidos
+
+
+def cambio_prohibido_a_si_mismo(form, usuario, editor, rol_actual):
+    """Nadie puede desactivarse ni cambiarse el rol a sí mismo."""
+    es_el_mismo = usuario.pk == editor.pk
+    return es_el_mismo and (not form.cleaned_data['is_active'] or form.cleaned_data['rol'] != rol_actual)
+
+
+def guardar_edicion_usuario(form, editor, rol_actual, antes):
+    """Guarda UsuarioEditarForm ya validado. La usan la pantalla de edición y la API (ApiApp)."""
+    usuario = form.save(commit=False)
+    usuario.delegacion = Delegacion.objects.filter(nombre=form.cleaned_data['delegacion']).first()
+    if editor.es_delegado():
+        usuario.delegacion_id = editor.delegacion_id  # no puede sacarlo de su delegación
+    if usuario.territorio is not None and usuario.territorio.delegacion_id != usuario.delegacion_id:
+        usuario.territorio = None
+    usuario.save()
+    if form.cleaned_data['rol'] != rol_actual:
+        asignar_rol(usuario, form.cleaned_data['rol'], editor)
+    registrar_auditoria(editor, 'MODIFICACION', 'Usuario', usuario.pk, antes, resumen_usuario(usuario))
+    return usuario
+
 
 @permiso_requerido('UsuarioApp.change_usuario', 'Editar Usuario')
 def usuario_editar(request, pk):
@@ -366,34 +413,16 @@ def usuario_editar(request, pk):
         messages.error(request, "Un Delegado solo puede modificar a los Funcionarios de su delegación.")
         return redirect(reverse('users:administracion') + '?pestana=usuarios')
     antes = resumen_usuario(usuario)  # se guarda antes de que el formulario modifique el objeto
-    rol_actual = usuario.rol()
-    if usuario.is_superuser and rol_actual == '':
-        rol_actual = 'Admin'
-
-    # Roles del selector. Si el Coordinador se edita a sí mismo, su rol actual se muestra (no lo puede cambiar)
-    roles_permitidos = request.user.roles_asignables()
-    if rol_actual and rol_actual not in [codigo for codigo, nombre in roles_permitidos]:
-        roles_permitidos = roles_permitidos + [(rol_actual, rol_actual)]
+    rol_actual = rol_para_editar(usuario)
+    roles_permitidos = roles_para_editar(request.user, rol_actual)
 
     if request.method == 'POST':
         form = UsuarioEditarForm(request.POST, instance=usuario, roles_permitidos=roles_permitidos)
         if form.is_valid():
-            es_el_mismo = usuario.pk == request.user.pk
-            if es_el_mismo and (not form.cleaned_data['is_active'] or form.cleaned_data['rol'] != rol_actual):
+            if cambio_prohibido_a_si_mismo(form, usuario, request.user, rol_actual):
                 messages.error(request, "No puede desactivarse ni cambiarse el rol a sí mismo.")
                 return redirect('users:usuario_editar', pk=usuario.pk)
-
-            usuario = form.save(commit=False)
-            usuario.delegacion = Delegacion.objects.filter(nombre=form.cleaned_data['delegacion']).first()
-            if request.user.es_delegado():
-                usuario.delegacion_id = request.user.delegacion_id  # no puede sacarlo de su delegación
-            if usuario.territorio is not None and usuario.territorio.delegacion_id != usuario.delegacion_id:
-                usuario.territorio = None
-            usuario.save()
-            if form.cleaned_data['rol'] != rol_actual:
-                asignar_rol(usuario, form.cleaned_data['rol'], request.user)
-
-            registrar_auditoria(request.user, 'MODIFICACION', 'Usuario', usuario.pk, antes, resumen_usuario(usuario))
+            usuario = guardar_edicion_usuario(form, request.user, rol_actual, antes)
             messages.success(request, f"Usuario {usuario.get_full_name()} actualizado.")
             return redirect(reverse('users:administracion') + '?pestana=usuarios')
     else:

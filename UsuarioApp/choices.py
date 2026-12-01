@@ -82,6 +82,8 @@ PERMISOS_POR_GRUPO = {
         'IndicadoresApp.view_metadesempeno', 'IndicadoresApp.add_metadesempeno', 'IndicadoresApp.change_metadesempeno',
         'IndicadoresApp.delete_metadesempeno',
         'AuditoriaApp.view_auditoria',
+        # API RESTful: corrección de ausencias y tokens emitidos
+        'IndicadoresApp.change_ausencia', 'token_blacklist.view_outstandingtoken',
     ] + _METAS + _AUSENCIAS + _FELICITACIONES,
     # Coordinador: gestiona delegaciones (con sus territorios) y delegados, define metas y ponderaciones, asigna
     # encargados y supervisa. No registra, valida ni modifica las actividades de los funcionarios

@@ -315,6 +315,20 @@ def datos_ausencias(usuario, periodo, form=None):
     }
 
 
+def guardar_ausencia(form, registrador):
+    """Guarda el AusenciaForm ya validado y lo deja en la auditoría. La usan el Semáforo y la API (ApiApp).
+    Una ausencia nueva queda con quien la registra; al modificarla, se conserva quién la registró."""
+    nueva = form.instance.pk is None
+    antes = '' if nueva else str(Ausencia.objects.get(pk=form.instance.pk))
+    ausencia = form.save(commit=False)
+    if nueva:
+        ausencia.registrado_por = registrador
+    ausencia.save()
+    registrar_auditoria(registrador, 'CREACION' if nueva else 'MODIFICACION', 'Ausencia', ausencia.pk, antes,
+                        f"{ausencia} ({ausencia.dias()} días)")
+    return ausencia
+
+
 @permiso_requerido('IndicadoresApp.add_ausencia', 'Registrar Ausencia')
 def ausencia_crear(request):
     if request.method != 'POST':
@@ -325,10 +339,7 @@ def ausencia_crear(request):
     if not form.is_valid():
         mostrar_errores(request, form)
         return redirect(reverse('indicadores:semaforo') + '#ausencias')
-    ausencia = form.save(commit=False)
-    ausencia.registrado_por = request.user
-    ausencia.save()
-    registrar_auditoria(request.user, 'CREACION', 'Ausencia', ausencia.pk, '', f"{ausencia} ({ausencia.dias()} días)")
+    ausencia = guardar_ausencia(form, request.user)
     messages.success(request, f"Ausencia registrada: las metas de {ausencia.usuario} se ajustaron a los días trabajados.")
     return redirect(reverse('indicadores:semaforo') + '#ausencias')
 
