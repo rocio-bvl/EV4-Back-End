@@ -2,7 +2,7 @@
 
 Aplicación web en Django para registrar y medir la gestión territorial de los funcionarios municipales: actividades con evidencia, compromisos con fecha, Tubo de Trabajo para lo que depende de terceros, atenciones sociales, verificación, metas trimestrales con semáforo y auditoría de cambios.
 
-Todas las operaciones se hacen desde pantallas propias del sistema (Django Templates). Django Admin queda solo como herramienta técnica del superusuario.
+Todas las operaciones se hacen desde pantallas propias del sistema. Django Admin queda solo como herramienta técnica del superusuario.
 
 ## Tecnologías
 
@@ -67,6 +67,28 @@ Todas las operaciones se hacen desde pantallas propias del sistema (Django Templ
 | `AUDITORIA_CONFIAR_PROXY` | `True` solo con Nginx u otro proxy propio delante: toma la IP de `X-Forwarded-For` |
 | `RESPALDO_DIR`, `RESPALDO_CANTIDAD`, `MYSQLDUMP` | Respaldos con `respaldar_bd` |
 
+## API RESTful (Evaluación Sumativa 4)
+
+La app `ApiApp` expone los mantenedores y transacciones con Django REST Framework, autenticación JWT (SimpleJWT) y documentación Swagger (drf-spectacular). Después de instalar las dependencias:
+
+```
+pip install -r requirements.txt
+python manage.py migrate          (crea las tablas de tokens)
+python manage.py crear_grupos     (agrega los permisos nuevos del Administrador)
+```
+
+| Ruta | Uso |
+|---|---|
+| `POST /api/token/` | RUT (`username`) y contraseña: entrega `access` (30 min) y `refresh` (1 día) |
+| `POST /api/token/refresh/` | Entrega un `access` nuevo; el `refresh` usado queda revocado |
+| `/api/swagger/` y `/api/redoc/` | Documentación. En Swagger, **Authorize** recibe el token `access` |
+| `/api/delegaciones_lista/`, `/api/delegaciones_detalle/<id>/` | Mantenedor de delegaciones |
+| `/api/usuarios_lista/`, `/api/usuarios_detalle/<id>/` | Mantenedor de usuarios y funcionarios |
+| `/api/ausencias_lista/`, `/api/ausencias_detalle/<id>/` | Transacción de ausencias |
+| `/api/tokens_lista/` | Tokens emitidos (solo el Administrador) |
+
+Las rutas `_lista` aceptan GET y POST; las rutas `_detalle` aceptan GET, PUT y DELETE. Sin token ni sesión responden 401; sin permiso, 403. El Administrador recibe todos los campos; los demás perfiles, solo los públicos (sin RUT, correo, teléfono ni observaciones). Con la sesión del SGR iniciada, las rutas se pueden abrir directamente en el navegador (API navegable de DRF).
+
 ## Roles, grupos y permisos
 
 Cada rol del negocio queda unido a un grupo de Django. Los permisos de cada grupo están en `PERMISOS_POR_GRUPO` (`UsuarioApp/choices.py`).
@@ -126,7 +148,7 @@ Las vistas se protegen con `@login_required` o `@permiso_requerido(permiso, pant
 python manage.py test
 ```
 
-300 pruebas con `django.test`, sobre una base temporal. Cubren login y bloqueo, contraseña temporal, grupos y permisos, protección de vistas, recuperación de contraseña, tableros por perfil, mantenedores, reglas de la Municipalidad, Hitos, Tubo de Trabajo, tendencia semanal, transacciones y auditoría.
+Pruebas con `django.test`, sobre una base temporal. Cubren login y bloqueo, contraseña temporal, grupos y permisos, protección de vistas, recuperación de contraseña, tableros por perfil, mantenedores, reglas de la Municipalidad, Hitos, Tubo de Trabajo, tendencia semanal, transacciones, auditoría y la API RESTful (`ApiApp/tests.py`).
 
 ## Estructura del proyecto
 
@@ -136,5 +158,6 @@ python manage.py test
 | `IndicadoresApp` | Periodos, metas, ponderaciones, semáforo, tendencia semanal, resumen por delegación, ausencias, felicitaciones y reclamos, y comandos `respaldar_bd` y `alerta_semaforo` |
 | `ActividadesApp` | Actividades, compromisos, Hitos, Tubo de Trabajo, evidencias, verificación, territorios y gestión social: organizaciones, solicitantes, representantes y atenciones |
 | `AuditoriaApp` | Bitácora de cambios y accesos denegados |
+| `ApiApp` | API RESTful: serializers, permisos, vistas, token JWT y manejo de errores |
 | `config` | Configuración del proyecto (lee el `.env`) |
 

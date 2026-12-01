@@ -51,4 +51,6 @@ def canal_de(request):
         return 'EXTERNO'
     if request.path.startswith('/admin/'):
         return 'ADMIN'
+    if request.path.startswith('/api/'):
+        return 'API'  # API RESTful (ApiApp): token JWT o sesión
     return 'SGR'
